@@ -44,6 +44,26 @@ int wmain(int argc, wchar_t **argv) {
         // The custom AVIO path must handle Unicode without URL/path guessing.
         dr::fs::copy_file(root / L"pcm.wav", root / L"中文 音乐.wav");
         { dr::AudioDecoder unicode(root / L"中文 音乐.wav"); CHECK(unicode.duration() > 1.9); }
+        // A playing file can be replaced (a tag edit: write a copy, rename it over the name). The open
+        // decoder finishes the old contents; the next open reads the new file.
+        {
+            const auto playing = root / L"playing.flac", edited = root / L"playing.flac.edit";
+            dr::fs::copy_file(root / L"music.flac", playing); dr::fs::copy_file(root / L"pcm.wav", edited);
+            const auto edited_size = dr::fs::file_size(edited);
+            dr::AudioDecoder decoder(playing); float pcm[2048]{}; size_t total = 0, got = 0; double energy = 0;
+            total += decoder.read(pcm, 1024);
+            dr::replace_file(playing, edited);
+            CHECK(!dr::fs::exists(edited)); CHECK(dr::fs::file_size(playing) == edited_size);
+            decoder.seek(.25); total = 0;
+            while ((got = decoder.read(pcm, 1024)) != 0) { total += got; for (size_t i = 0; i < got * 2; ++i) { CHECK(std::isfinite(pcm[i])); energy += pcm[i] * pcm[i]; } CHECK(total < 120000); }
+            CHECK(total > 70000 && total < 100000); CHECK(energy > 1);
+            dr::AudioDecoder reopened(playing); CHECK(reopened.duration() > 1.9 && reopened.duration() < 2.1);
+            // Replacing a file nobody has open works the same way.
+            dr::fs::copy_file(root / L"music.flac", edited); dr::replace_file(playing, edited);
+            CHECK(dr::fs::file_size(playing) == dr::fs::file_size(root / L"music.flac"));
+            CHECK(throws([&] { dr::replace_file(playing, root / L"missing.edit"); }));
+            std::cout << "PASS replace while playing\n";
+        }
         CHECK(!av_find_input_format("hls")); CHECK(!avcodec_find_decoder(AV_CODEC_ID_H264));
         CHECK(!avcodec_find_encoder(AV_CODEC_ID_AAC));
         CHECK(std::string(avcodec_configuration()).find("--disable-network") != std::string::npos);

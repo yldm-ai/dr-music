@@ -56,6 +56,27 @@ void write_atomic(const fs::path &file, const std::string &text) {
     { std::ofstream out(temp, std::ios::binary | std::ios::trunc); out.write(text.data(), static_cast<std::streamsize>(text.size())); out.flush(); if (!out) throw std::runtime_error("无法保存文件：" + path_text(file)); }
     if (!MoveFileExW(temp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) throw std::runtime_error("无法替换音乐库文件");
 }
+void replace_file(const fs::path &target, const fs::path &replacement) {
+    const auto name = fs::absolute(target).wstring();
+    {
+        const HANDLE source = CreateFileW(replacement.c_str(), DELETE | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (source == INVALID_HANDLE_VALUE) throw std::runtime_error("无法打开替换文件：" + path_text(replacement));
+        std::vector<unsigned char> buffer(sizeof(FILE_RENAME_INFO) + name.size() * sizeof(wchar_t));
+        auto info = reinterpret_cast<FILE_RENAME_INFO *>(buffer.data());
+        info->Flags = FILE_RENAME_FLAG_REPLACE_IF_EXISTS | FILE_RENAME_FLAG_POSIX_SEMANTICS;
+        info->RootDirectory = nullptr;
+        info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+        std::copy(name.begin(), name.end(), info->FileName);
+        const bool renamed = SetFileInformationByHandle(source, FileRenameInfoEx, info, static_cast<DWORD>(buffer.size()));
+        CloseHandle(source);
+        if (renamed) return;
+    }
+    // FAT/exFAT, network shares and older systems: a plain replace, which fails while the target is open.
+    if (MoveFileExW(replacement.c_str(), name.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return;
+    const auto error = GetLastError();
+    if (error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED) throw std::runtime_error("文件正在使用，请先停止播放这首歌：" + path_text(target));
+    throw std::runtime_error("无法替换文件：" + path_text(target));
+}
 std::string lower(std::string text) { std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); }); return text; }
 std::string path_key(const fs::path &file) {
     return stored_path_key(fs::weakly_canonical(file));

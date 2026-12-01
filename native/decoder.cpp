@@ -20,7 +20,9 @@ void checked(int status, const char *operation) {
 }
 }
 struct AudioDecoder::Impl {
-    FILE *file = nullptr;
+    // Opened with full sharing: a tag editor can replace the file (write a copy, rename it over this
+    // name) while it plays; this handle keeps reading the old contents until the track is closed.
+    HANDLE file = INVALID_HANDLE_VALUE;
     AVIOContext *io = nullptr;
     AVFormatContext *format = nullptr;
     AVCodecContext *codec = nullptr;
@@ -40,21 +42,26 @@ struct AudioDecoder::Impl {
         av_frame_free(&frame); av_packet_free(&packet); swr_free(&resampler);
         avcodec_free_context(&codec); avformat_close_input(&format);
         if (io) { av_freep(&io->buffer); avio_context_free(&io); }
-        if (file) fclose(file);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
     }
     static int read_file(void *opaque, uint8_t *buffer, int size) {
-        auto file = static_cast<FILE *>(opaque); const auto count = fread(buffer, 1, size, file);
-        return count ? static_cast<int>(count) : ferror(file) ? AVERROR(EIO) : AVERROR_EOF;
+        DWORD count = 0;
+        if (size <= 0) return 0;
+        if (!ReadFile(static_cast<HANDLE>(opaque), buffer, static_cast<DWORD>(size), &count, nullptr)) return AVERROR(EIO);
+        return count ? static_cast<int>(count) : AVERROR_EOF;
     }
     static int64_t seek_file(void *opaque, int64_t offset, int origin) {
-        auto file = static_cast<FILE *>(opaque);
-        if (origin == AVSEEK_SIZE) {
-            const auto position = _ftelli64(file);
-            if (_fseeki64(file, 0, SEEK_END)) return AVERROR(EIO);
-            const auto size = _ftelli64(file); if (_fseeki64(file, position, SEEK_SET)) return AVERROR(EIO); return size;
+        const auto file = static_cast<HANDLE>(opaque);
+        if (origin == AVSEEK_SIZE) { LARGE_INTEGER size{}; return GetFileSizeEx(file, &size) ? size.QuadPart : AVERROR(EIO); }
+        DWORD method = 0;
+        switch (origin & ~AVSEEK_FORCE) {
+            case SEEK_SET: method = FILE_BEGIN; break;
+            case SEEK_CUR: method = FILE_CURRENT; break;
+            case SEEK_END: method = FILE_END; break;
+            default: return AVERROR(EINVAL);
         }
-        if (_fseeki64(file, offset, origin & ~AVSEEK_FORCE)) return AVERROR(EIO);
-        return _ftelli64(file);
+        LARGE_INTEGER distance{}, position{}; distance.QuadPart = offset;
+        return SetFilePointerEx(file, distance, &position, method) ? position.QuadPart : AVERROR(EIO);
     }
     bool next() {
         samples.clear(); offset = 0;
@@ -106,8 +113,9 @@ struct AudioDecoder::Impl {
     }
 };
 AudioDecoder::AudioDecoder(const fs::path &file) : impl_(std::make_unique<Impl>()) {
-    auto &p = *impl_; _wfopen_s(&p.file, file.c_str(), L"rb");
-    if (!p.file) throw std::runtime_error("无法打开音频文件");
+    auto &p = *impl_;
+    p.file = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (p.file == INVALID_HANDLE_VALUE) throw std::runtime_error("无法打开音频文件");
     auto buffer = static_cast<unsigned char *>(av_malloc(32768)); if (!buffer) throw std::bad_alloc();
     p.io = avio_alloc_context(buffer, 32768, 0, p.file, Impl::read_file, nullptr, Impl::seek_file);
     if (!p.io) { av_free(buffer); throw std::bad_alloc(); }

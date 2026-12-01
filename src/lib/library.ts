@@ -35,7 +35,10 @@ export function withMetadata(library: Library, updates: Track[]): Library {
 export interface MusicFolder { path: string; name: string; root: string; trackIds: string[] }
 const directoryOf = (path: string) => { const normalized = path.replaceAll('/', '\\'); const at = normalized.lastIndexOf('\\'); return at > 0 ? normalized.slice(0, at) : normalized; };
 const baseName = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
-const byName = (a: string, b: string) => a.localeCompare(b, 'zh-CN', { numeric: true, sensitivity: 'base' });
+// One collator for every comparison: localeCompare with options builds its rules on each call, which made
+// sorting a large library (tens of thousands of comparisons) take hundreds of milliseconds.
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+const byName = collator.compare;
 
 /**
  * Directories (inside the folders added in settings) that directly contain music, in folder order.

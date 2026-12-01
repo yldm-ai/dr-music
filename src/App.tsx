@@ -636,16 +636,25 @@ export function App() {
   const collectionPage = !!(selectedPlaylist || selectedFolder);
   const folderCover = selectedFolder?.trackIds.map(id => trackById.get(id)).find(track => track?.cover);
   const playlistCover = selectedPlaylist?.trackIds.map(id => trackById.get(id)).find(track => track?.cover);
+  // The whole library in the chosen order, sorted once per library change or sort choice: switching pages
+  // (音乐库, 我喜欢的, 专辑, 艺术家) only filters it, and filtering keeps the order.
+  const sortedTracks = useMemo(() => sortTracks(library?.tracks || [], sort), [library?.tracks, sort]);
   const filtered = useMemo(() => {
-    let tracks = library?.tracks || [];
-    if (page === 'favorites') tracks = tracks.filter(t => library!.favorites.includes(t.id));
     const ordered = selectedPlaylist?.trackIds || selectedFolder?.trackIds;
-    if (ordered) { const map = new Map(tracks.map(t => [t.id, t])); tracks = ordered.map(id => map.get(id)).filter((t): t is Track => !!t); }
+    let tracks: Track[];
+    if (ordered) {
+      // A playlist or folder keeps its own order.
+      const map = new Map((library?.tracks || []).map(t => [t.id, t]));
+      tracks = sortTracks(ordered.map(id => map.get(id)).filter((t): t is Track => !!t), sort, true);
+    } else {
+      tracks = sortedTracks;
+      if (page === 'favorites') { const favorites = new Set(library?.favorites); tracks = tracks.filter(t => favorites.has(t.id)); }
+    }
     if (group) tracks = tracks.filter(t => (page === 'artists' ? t.artist : t.album) === group);
     const q = query.trim().toLocaleLowerCase();
     if (q) tracks = tracks.filter(t => matchesQuery(searchText(t), chineseSearch ? folded.current.get(t.id)?.text : undefined, searchForms));
-    return sortTracks(tracks, sort, !!(selectedPlaylist || selectedFolder));
-  }, [library, page, group, query, sort, selectedPlaylist, selectedFolder, chineseSearch, searchForms, foldedVersion]);
+    return tracks;
+  }, [library, sortedTracks, page, group, query, sort, selectedPlaylist, selectedFolder, chineseSearch, searchForms, foldedVersion]);
   // Folder names are searchable too; matches are offered as shortcuts above the song results.
   const matchedFolders = useMemo(() => searchForms.length && !collectionPage
     ? folders.filter(folder => matchesQuery(folder.name, chineseSearch ? folded.current.get(`folder:${folder.path}`)?.text : undefined, searchForms))
@@ -900,7 +909,7 @@ export function App() {
     </span>
     <div className="track-identity">
       <PressableButton className="track-cover-play" data-state={currentId === track.id && playing ? 'playing' : 'idle'} aria-label={currentId === track.id && playing ? `暂停 ${track.title}` : `播放 ${track.title}`} onDoubleClick={event => event.stopPropagation()} onClick={event => { if (event.detail > 1) return; if (currentId === track.id && audio.src) togglePlay() /* loaded: pause / resume; only chosen at startup: play from this list */; else playTrack(track.id, filtered.map(t => t.id)); }}>
-        <Cover track={track}/>
+        <Cover track={track} enableLayout={false}/>
         <span className="track-cover-overlay" aria-hidden="true">{currentId === track.id && playing ? <Pause size={20} fill="currentColor"/> : <Play size={20} fill="currentColor"/>}</span>
       </PressableButton>
       <span><strong data-tooltip={track.title}>{track.title}</strong><small data-tooltip={track.artist}>{track.artist}</small></span>
@@ -942,7 +951,7 @@ export function App() {
         animate={{ opacity: 1 }}
         transition={{ duration: .14, ease: smoothEase }}
         onClick={() => setGroup(name)}
-      ><Cover track={tracks[0]} className={page === 'artists' ? 'round' : ''}/><strong>{name}</strong><small>{tracks.length} 首歌曲{page === 'albums' ? ` · ${tracks[0].artist}` : ''}</small></PressableButton>)}
+      ><Cover track={tracks[0]} className={page === 'artists' ? 'round' : ''} enableLayout={false}/><strong>{name}</strong><small>{tracks.length} 首歌曲{page === 'albums' ? ` · ${tracks[0].artist}` : ''}</small></PressableButton>)}
     </motion.div>;
     return <motion.div key={`tracks:${viewKey}`} className="track-table" role="table" aria-label="歌曲列表" initial={{ opacity: .6 }} animate={{ opacity: 1 }} transition={{ duration: .14 }}>
       <motion.div className="track-row table-head" role="row" layout="position"><span>#</span><span>歌曲 / 艺术家</span><span>专辑</span><span>格式</span><span/><span>时长</span><span/></motion.div>

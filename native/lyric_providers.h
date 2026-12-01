@@ -55,6 +55,21 @@ std::optional<LyricResult> search_kugou(const HttpFetch &fetch, const LyricMatch
 /** lrc.red (formerly BiniLyrics), the community TTML catalog Better Lyrics streams as "BiniLyrics". */
 std::optional<LyricResult> search_lrcred(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track);
 
+/** A song's tags as a provider lists them (编辑标签 → 在线查找); `cover` is provider-specific (see tag_cover_url). */
+struct TagCandidate {
+    std::string provider, title, artists, album, year, track_number, disc_number, cover, reference;
+    double duration = 0;
+    int score = 0;
+};
+/** Up to `limit` songs from the provider's search, best match first (score 0 = not a confident match). */
+std::vector<TagCandidate> tags_netease(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track, size_t limit = 8);
+std::vector<TagCandidate> tags_qq(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track, size_t limit = 8);
+std::vector<TagCandidate> tags_kugou(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track, size_t limit = 8);
+/** The candidate's cover image at about `size` px, or "" without one. Always on a tag_image_host. */
+std::string tag_cover_url(const TagCandidate &candidate, unsigned size);
+/** Image CDNs the providers' covers come from: p1–p9.music.126.net, y.gtimg.cn, imge.kugou.com. */
+bool tag_image_host(const std::string &host);
+
 /** NetEase EAPI request body ("params=…") for a /api/… path, as Lyricify's EapiHelper builds it. */
 std::string netease_eapi_body(const std::string &api_path, const Json &data);
 /** Extracts the QRC text of one element (content = lyric, contentroma = romanization) from QQ Music's lyric_download.fcg XML response. */

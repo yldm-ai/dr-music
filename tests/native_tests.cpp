@@ -7,6 +7,7 @@
 #include "fonts.h"
 #include "chinese.h"
 #include "online_lyrics.h"
+#include "lyric_providers.h"
 #include "lyric_crypto.h"
 #include "http.h"
 #include "index_translate.h"
@@ -224,6 +225,19 @@ void online_lyrics_test(const dr::fs::path &root) {
         report("netease", [&] { return dr::search_netease(http, live.matcher(), song); });
         report("kugou", [&] { return dr::search_kugou(http, live.matcher(), song); });
         report("lrclib", [&] { return dr::search_lrclib(http, live.matcher(), song); });
+        // 编辑标签 → 在线查找: the best match of each provider and whether its cover downloads.
+        auto tag_http = dr::winhttp_fetch([](const std::string &host) { return host == "interface.music.163.com" || host == "u.y.qq.com" || host == "mobilecdn.kugou.com" || dr::tag_image_host(host); });
+        for (const auto &[name, search] : std::vector<std::pair<const char *, std::vector<dr::TagCandidate> (*)(const dr::HttpFetch &, const dr::LyricMatcher &, const dr::TrackQuery &, size_t)>>{
+                {"netease", dr::tags_netease}, {"qq", dr::tags_qq}, {"kugou", dr::tags_kugou}}) {
+            try {
+                const auto found = search(tag_http, live.matcher(), song, 3);
+                if (found.empty()) { std::cout << "live tags " << name << ": none\n"; continue; }
+                const auto &c = found[0]; const auto cover = dr::tag_cover_url(c, 800);
+                const auto image = cover.empty() ? dr::HttpResponse{} : tag_http({"GET", cover});
+                std::cout << "live tags " << name << ": " << c.title << " - " << c.artists << " / " << c.album << " " << c.year << " #" << c.track_number
+                          << " [" << c.score << "%] cover " << (cover.empty() ? "none" : std::to_string(image.status) + " " + std::to_string(image.body.size()) + " bytes") << "\n";
+            } catch (const std::exception &e) { std::cout << "live tags " << name << ": error " << e.what() << "\n"; }
+        }
         report("lrcred", [&] { return dr::search_lrcred(http, live.matcher(), song); });
         report("amll", [&]() -> std::optional<dr::LyricResult> { auto m = live.find({{"title", "Idol"}, {"artist", "YOASOBI"}}); if (!m) return std::nullopt; return dr::LyricResult{"amll", m->title, m->artists, m->album, "ttml", live.fetch(m->file), "", 0, m->score}; });
     }
@@ -586,6 +600,47 @@ void niutrans_test(const dr::fs::path &root) {
     free(app); free(key);
 }
 // Lyric providers added in a later version start enabled; ones the user switched off stay off.
+void tag_lookup_test() {
+    // Canned search answers in each provider's shape; the request hosts are checked against the allowlist.
+    std::vector<std::string> urls;
+    auto fake = [&](const dr::HttpRequest &r) -> dr::HttpResponse {
+        urls.push_back(r.url);
+        const auto host = dr::parse_url(r.url)->host;
+        if (host == "interface.music.163.com") return {200, dr::Json{{"result", {{"songs", {
+            {{"id", 186016}, {"name", "晴天"}, {"ar", {{{"name", "周杰伦"}}}}, {"al", {{"name", "叶惠美"}, {"picUrl", "http://p2.music.126.net/abc/109951.jpg"}}}, {"dt", 269000}, {"no", 3}, {"cd", "01"}, {"publishTime", 1059580800000LL}},
+            {{"id", 1}, {"name", "晴天 (Cover)"}, {"ar", {{{"name", "某翻唱"}}}}, {"al", {{"name", "翻唱集"}, {"picUrl", "https://evil.example.com/x.jpg"}}}, {"dt", 200000}},
+        }}}}}.dump()};
+        if (host == "u.y.qq.com") return {200, dr::Json{{"req_1", {{"code", 0}, {"data", {{"body", {{"song", {{"list", {
+            {{"name", "晴天"}, {"mid", "0039MnYb0qxYhV"}, {"singer", {{{"name", "周杰伦"}}}}, {"album", {{"mid", "000MkMni19ClKG"}, {"name", "叶惠美"}}}, {"interval", 269}, {"index_album", 3}, {"index_cd", 0}, {"time_public", "2003-07-31"}},
+            {{"name", "晴天"}, {"mid", "x"}, {"singer", {{{"name", "周杰伦"}}}}, {"album", {{"mid", "../../evil"}, {"name", "叶惠美"}}}, {"interval", 269}, {"time_public", "0000-00-00"}},
+        }}}}}}}}}}}.dump()};
+        if (host == "mobilecdn.kugou.com") return {200, dr::Json{{"data", {{"info", {
+            {{"songname", "晴天"}, {"singername", "周杰伦"}, {"album_name", "叶惠美"}, {"duration", 269}, {"hash", "H"}, {"trans_param", {{"union_cover", "http://imge.kugou.com/stdmusic/{size}/20200101/x.jpg"}}}},
+        }}}}}.dump()};
+        return {404, ""};
+    };
+    const dr::LyricMatcher matcher;
+    const dr::TrackQuery query{"晴天", "周杰伦", "", 269};
+    const auto netease = dr::tags_netease(fake, matcher, query);
+    CHECK(netease.size() == 2 && netease[0].title == "晴天" && netease[0].score > netease[1].score);
+    CHECK(netease[0].album == "叶惠美" && netease[0].year == "2003" && netease[0].track_number == "3" && netease[0].disc_number == "1");
+    CHECK(netease[0].cover == "https://p2.music.126.net/abc/109951.jpg" && netease[1].cover.empty()); // only known image hosts, as https
+    CHECK(dr::tag_cover_url(netease[0], 800) == "https://p2.music.126.net/abc/109951.jpg?param=800y800");
+    const auto qq = dr::tags_qq(fake, matcher, query);
+    CHECK(qq.size() == 2 && qq[0].year == "2003" && qq[0].track_number == "3" && qq[0].disc_number.empty());
+    CHECK(dr::tag_cover_url(qq[0], 150) == "https://y.gtimg.cn/music/photo_new/T002R150x150M000000MkMni19ClKG.jpg");
+    CHECK(qq[1].cover.empty() && qq[1].year.empty() && dr::tag_cover_url(qq[1], 800).empty());
+    const auto kugou = dr::tags_kugou(fake, matcher, query);
+    CHECK(kugou.size() == 1 && kugou[0].artists == "周杰伦" && kugou[0].year.empty());
+    CHECK(dr::tag_cover_url(kugou[0], 800) == "https://imge.kugou.com/stdmusic/480/20200101/x.jpg");
+    for (const auto &url : urls) { const auto host = dr::parse_url(url)->host; CHECK(host == "interface.music.163.com" || host == "u.y.qq.com" || host == "mobilecdn.kugou.com"); }
+    for (const auto *host : {"p1.music.126.net", "p9.music.126.net", "y.gtimg.cn", "imge.kugou.com"}) CHECK(dr::tag_image_host(host));
+    for (const auto *host : {"p10.music.126.net", "music.126.net", "pa.music.126.net", "evil.example.com", "y.gtimg.cn.evil.com"}) CHECK(!dr::tag_image_host(host));
+    // QQ's anti-crawler answer is an error, not "nothing found"; nothing found is an empty list.
+    CHECK(throws([&] { dr::tags_qq([](const dr::HttpRequest &) { return dr::HttpResponse{200, R"({"req_1":{"code":2001}})"}; }, matcher, query); }));
+    CHECK(dr::tags_kugou([](const dr::HttpRequest &) { return dr::HttpResponse{404, ""}; }, matcher, query).empty());
+    std::cout << "PASS: tag lookup (NetEase / QQ / Kugou search, years, track numbers, cover hosts)\n";
+}
 void provider_upgrade_test(const dr::fs::path &root) {
     auto data = root / L"provider-upgrade"; dr::fs::create_directory(data);
     auto saved = dr::Library::defaults(); saved["settings"]["lyricProviders"] = {"lrclib", "qq"}; saved["settings"].erase("lyricProvidersSeen");
@@ -688,7 +743,7 @@ int main() {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     auto root = dr::fs::temp_directory_path() / ("dr-music-native-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(dr::timestamp()));
     dr::fs::create_directories(root); int code = 0;
-    try { media_test(root); fonts_test(); chinese_test(); rescan_test(root); lyric_crypto_test(); online_lyrics_test(root); library_test(root); deferred_metadata_test(root); bulk_remove_test(root); recovery_test(root); provider_upgrade_test(root); index_translate_test(root); cue_test(root); niutrans_test(root); caption_test(); caption_leave_test(); webview_caption_test(); std::cout << "PASS: native metadata/library/persistence/lyrics, system fonts and lyric typography settings, OpenCC simplified/traditional folding, rescan pruning of moved/deleted files, online TTML matching, bounded media streaming, ranges, D2D caption hit tests, leave-message regression, WebView2 caption hit testing and switching\n"; }
+    try { tag_lookup_test(); media_test(root); fonts_test(); chinese_test(); rescan_test(root); lyric_crypto_test(); online_lyrics_test(root); library_test(root); deferred_metadata_test(root); bulk_remove_test(root); recovery_test(root); provider_upgrade_test(root); index_translate_test(root); cue_test(root); niutrans_test(root); caption_test(); caption_leave_test(); webview_caption_test(); std::cout << "PASS: native metadata/library/persistence/lyrics, system fonts and lyric typography settings, OpenCC simplified/traditional folding, rescan pruning of moved/deleted files, online TTML matching, bounded media streaming, ranges, D2D caption hit tests, leave-message regression, WebView2 caption hit testing and switching\n"; }
     catch (const std::exception &e) { std::cerr << e.what() << '\n'; code = 1; }
     dr::fs::remove_all(root); CoUninitialize(); return code;
 }

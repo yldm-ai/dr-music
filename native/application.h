@@ -58,6 +58,11 @@ private:
     OnlineLyrics online_lyrics_;
     IndexTranslate bilibili_;
     NiuTrans niutrans_;
+    // 编辑标签 → 在线查找: searches of NetEase / QQ / Kugou and their cover CDNs only (network thread only).
+    HttpFetch tag_fetch_;
+    LyricMatcher tag_matcher_;
+    std::vector<TagCandidate> tag_candidates_;
+    unsigned long long tag_lookup_ = 0;
     unsigned debug_port_;
     std::vector<fs::path> imports_;
     std::string shell_;

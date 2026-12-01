@@ -5,7 +5,7 @@ import { VolumeControl } from './VolumeControl';
 import { PlaybackProgress } from './ProgressSlider';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig, type Transition } from 'motion/react';
-import { Music2, Library as LibraryIcon, Heart, Disc3, Mic2, FolderPlus, Plus, Search, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, ListMusic, Maximize2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Settings2, MoreHorizontal, FolderOpen, RefreshCw, X, Check, FileMusic, ArrowUpRight, Headphones, Trash2, Pencil, ListPlus, AudioLines, Folder, FolderSearch, Copy, ListX, Globe, Languages, Tags } from 'lucide-react';
+import { Music2, Library as LibraryIcon, Heart, Disc3, Mic2, FolderPlus, Plus, Search, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, ListMusic, Maximize2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Settings2, MoreHorizontal, FolderOpen, RefreshCw, X, Check, FileMusic, ArrowUpRight, Headphones, Trash2, Pencil, ListPlus, AudioLines, Folder, FolderSearch, Copy, ListX, Globe, Languages, Tags, ImagePlus } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Library, Track, Settings, LyricFile, Progress, Playlist, FontFamily, OnlineLyricResult } from './types';
 import { chooseLyric, orderedProviders, providerName, LYRIC_PROVIDERS, type LyricSource } from './lib/lyricSource';
@@ -832,6 +832,17 @@ export function App() {
     { label: '新建歌单…', icon: Plus, onSelect: () => setPlaylistDialog({ name: '', trackIds: ids }) },
     ...(library?.playlists.length ? [{ kind: 'separator' } as MenuItem, ...library.playlists.map((p): MenuItem => ({ label: p.name, icon: ListMusic, checked: ids.every(id => p.trackIds.includes(id)), onSelect: () => addToPlaylist(p, ids) }))] : []),
   ];
+  // 更换封面: an image chosen natively becomes the embedded front cover of each song, nothing else changes.
+  const replaceCover = async (ids: string[]) => {
+    try {
+      const picked = await window.music.pickCover();
+      if (!picked) return;
+      const result = await window.music.writeTags(ids.map(id => ({ id, fields: {} })), { token: picked.token });
+      if (result.tracks.length) setLibrary(previous => previous ? projectLibrary(withMetadata(previous, result.tracks)) : previous);
+      const done = ids.length === 1 ? '已更换封面' : `已为 ${result.tracks.length} 首歌曲更换封面`;
+      notify(result.failed.length ? `${result.tracks.length ? `${done}；` : ''}${result.failed.length} 首未能写入：${result.failed[0].error}` : done);
+    } catch (error) { notify(`更换封面失败：${String(error).replace(/^Error:\s*/, '')}`); }
+  };
   const menuItems = (ids: string[], fromNowPlaying = false): MenuItem[] => {
     // From the player page's ⋯ button: going to a page closes the player page, and the list page's own actions stay out.
     const go = (action: () => void) => () => { if (fromNowPlaying) setNowPlaying(false); action(); };
@@ -860,6 +871,7 @@ export function App() {
       { kind: 'separator' },
       // A CUE track's tags are its sheet's, so a selection with one cannot be edited here.
       { label: single ? '编辑标签…' : `编辑 ${tracks.length} 首的标签…`, icon: Tags, disabled: tracks.some(track => track.cue), onSelect: () => setTagEditor(tracks.map(track => track.id)) },
+      { label: single ? '更换封面…' : `为 ${tracks.length} 首更换封面…`, icon: ImagePlus, disabled: tracks.some(track => track.cue), onSelect: () => void replaceCover(tracks.map(track => track.id)) },
       ...(selectedPlaylist && !fromNowPlaying ? [{ label: '从当前歌单移除', icon: ListX, onSelect: () => removeFromPlaylist(selectedPlaylist, ids) } as MenuItem] : []),
       { label: single ? '从音乐库移除' : `从音乐库移除 ${tracks.length} 首`, icon: Trash2, danger: true, disabled: busy, onSelect: () => void removeTracks(ids) },
     ];
@@ -1167,6 +1179,7 @@ export function App() {
               <div className="folder-list">{library?.folders.map(folder => <div key={folder}><FolderOpen size={16}/><span data-tooltip={folder}>{folder}</span><IconButton icon={X} label={`移除文件夹 ${folder}`} disabled={busy} onClick={() => void removeFolder(folder)}/></div>)}{!library?.folders.length && <p>还没有导入音乐文件夹</p>}</div>
               <div className="settings-actions"><PressableButton className="secondary-button" disabled={busy} onClick={() => void runImport('folder')}><FolderPlus size={16}/>添加文件夹</PressableButton><PressableButton className="secondary-button" disabled={busy || !library?.folders.length} onClick={() => void runImport('rescan')}><RefreshCw size={16}/>重新扫描</PressableButton><PressableButton className="text-button" onClick={() => void window.music.openData().catch(e => notify(String(e)))}>打开数据目录</PressableButton></div>
               <h5 className="settings-subheading">歌曲列表</h5><div className="settings-row"><span className="settings-row-label"><span>歌曲名称</span><small>列表、播放栏和播放页显示的歌曲名。选「文件名」时直接显示音频文件名（不含扩展名），不使用标签里的标题。</small></span><Select label="歌曲名称" value={settings?.titleSource || 'tag'} onChange={value => setSettings({ titleSource: value as Settings['titleSource'] })} options={[{ value: 'tag', label: '标签中的标题' }, { value: 'file', label: '文件名' }]}/></div>
+              <h5 className="settings-subheading">标签</h5><div className="settings-row settings-toggle-row"><span className="settings-row-label"><span>在线查找标签</span><small>在「编辑标签」中点「在线查找」时，用标题、歌手、专辑向网易云音乐、QQ 音乐、酷狗查询歌曲信息和封面；只在点击时连接，选中的结果在保存前不会写入文件。</small></span><button type="button" role="switch" className="switch" aria-label="在线查找标签" aria-checked={settings?.onlineTags !== false} onClick={() => setSettings({ onlineTags: settings?.onlineTags === false })}><span/></button></div>
               <h5 className="settings-subheading">搜索</h5><div className="settings-row settings-toggle-row"><span className="settings-row-label"><span>简繁通搜</span><small>{chineseAvailable ? '输入简体或繁体都能找到另一种写法的歌曲，例如「后来」也能搜到「後來」。' : '未找到 OpenCC 数据（程序目录下的 opencc 文件夹），简繁通搜不可用。'}</small></span><button type="button" role="switch" className="switch" aria-label="简繁通搜" aria-checked={chineseSearch} disabled={!chineseAvailable} onClick={() => setSettings({ chineseSearch: !settings?.chineseSearch })}><span/></button></div>
               <h5 className="settings-subheading">歌词</h5><div className="settings-row settings-toggle-row"><span className="settings-row-label"><span>在线歌词</span><small>歌曲没有歌词时，从下面开启的歌词源同时查找并缓存到本地，选用匹配度最高的；可在播放页右下角切换来源。只会连接这些歌词源的接口。</small></span><button type="button" role="switch" className="switch" aria-label="在线歌词" aria-checked={settings?.onlineLyrics !== false} onClick={() => setSettings({ onlineLyrics: settings?.onlineLyrics === false })}><span/></button></div>
               <div className="settings-row"><span className="settings-row-label"><span>默认歌词来源</span><small>歌曲有多份歌词时默认显示哪一份；「按歌词源顺序」选下面列表中最靠前、找到了歌词的来源。所选来源没有找到歌词时，先用本地歌词，再用匹配度最高的在线歌词。在播放页为某首歌单独选过的来源不受影响。</small></span><Select label="默认歌词来源" value={settings?.lyricSource || 'local'} onChange={value => setSettings({ lyricSource: value })} options={[{ value: 'local', label: '本地歌词优先' }, { value: 'online', label: '在线最佳匹配' }, { value: 'ordered', label: '按歌词源顺序' }, ...LYRIC_PROVIDERS.map(p => ({ value: p.id, label: p.name }))]}/></div>
@@ -1190,7 +1203,7 @@ export function App() {
               {settingsTab === 'tools' && <TranslationSettings settings={settings} setSettings={setSettings} notify={notify}/>}
               </section><section role="tabpanel" aria-label="关于" hidden={settingsTab !== 'about'}><h4>来源与开源声明</h4><p className="settings-hint">本项目由 suxiaofan 定制，基于 MySpotify 的产品布局与歌词分词逻辑重构。原作者及开源声明保留。歌词使用 Apple Music-like Lyrics 渲染。应用遵循 AGPL-3.0-only。</p>
               <PressableButton className="secondary-button" onClick={() => void window.music.notices().then(setNoticeText).catch(e => notify(String(e)))}>查看原项目及第三方声明</PressableButton>
-              <p className="privacy-note"><Check size={15}/>没有账号、遥测或自动更新。音频与音乐库都在你的电脑里；只有开启「在线歌词」时才会向所选歌词源查询歌词。</p></section>
+              <p className="privacy-note"><Check size={15}/>没有账号、遥测或自动更新。音频与音乐库都在你的电脑里；只有开启「在线歌词」时才会向所选歌词源查询歌词，在「编辑标签」中点「在线查找」时才会查询歌曲信息。</p></section>
             </div>
           </section>
         </div>}
@@ -1219,7 +1232,7 @@ export function App() {
       {tagEditor && (() => {
         const tracks = tagEditor.map(id => trackById.get(id)).filter((track): track is Track => !!track);
         const withCover = tracks.find(track => track.cover);
-        return tracks.length ? <TagEditor tracks={tracks} coverUrl={withCover && (tracks.length === 1 || withCover === tracks[0]) ? media(withCover, 'cover') : undefined} notify={notify}
+        return tracks.length ? <TagEditor tracks={tracks} online={settings?.onlineTags !== false} coverUrl={withCover && (tracks.length === 1 || withCover === tracks[0]) ? media(withCover, 'cover') : undefined} notify={notify}
           onClose={() => setTagEditor(undefined)}
           onSaved={updated => setLibrary(previous => previous ? projectLibrary(withMetadata(previous, updated)) : previous)}/> : null;
       })()}

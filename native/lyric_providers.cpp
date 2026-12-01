@@ -430,6 +430,116 @@ std::optional<LyricResult> search_kugou(const HttpFetch &fetch, const LyricMatch
     return LyricResult{"kugou", best.item.name, best.item.artists, best.item.album, "krc", decrypt_krc(content), "https://www.kugou.com/song/#hash=" + best.item.hash, best.item.duration, best.score};
 }
 
+// ---- Tag lookup (编辑标签 → 在线查找) ---------------------------------------------------------------
+// The same searches as for lyrics, keeping every song with its album, year, track / disc number and
+// cover; nothing more is requested until the user picks one (then only its cover image).
+namespace {
+std::string joined(const std::vector<std::string> &names) { std::string out; for (const auto &n : names) out += (out.empty() ? "" : " / ") + n; return out; }
+/** "3", "03" → "3"; anything else → "". */
+std::string position(const std::string &text) {
+    size_t i = 0; while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+    if (!i || i > 4) return {};
+    const auto value = std::stoul(text.substr(0, i));
+    return value ? std::to_string(value) : std::string();
+}
+std::string year_of_ms(double ms) {
+    if (ms <= 0) return {};
+    const auto seconds = static_cast<time_t>(ms / 1000); tm utc{};
+    if (gmtime_s(&utc, &seconds) || utc.tm_year + 1900 < 1900) return {};
+    return std::to_string(utc.tm_year + 1900);
+}
+/** A cover address on a known image host, as https. */
+std::string https_image(std::string url) {
+    if (url.starts_with("http://")) url = "https://" + url.substr(7);
+    const auto parsed = parse_url(url);
+    return parsed && parsed->https && tag_image_host(parsed->host) ? url : std::string();
+}
+std::vector<TagCandidate> ranked(std::vector<TagCandidate> found, size_t limit) {
+    std::stable_sort(found.begin(), found.end(), [](const TagCandidate &a, const TagCandidate &b) { return a.score > b.score; });
+    if (found.size() > limit) found.resize(limit);
+    return found;
+}
+template<class Each> std::vector<TagCandidate> first_answer(const TrackQuery &track, Each each) {
+    // Terms from the most to the least specific; the first that returns songs is used.
+    for (const auto &term : search_terms(track)) if (auto found = each(term); !found.empty()) return found;
+    return {};
+}
+}
+bool tag_image_host(const std::string &host) {
+    static const std::set<std::string> hosts{"y.gtimg.cn", "imge.kugou.com"};
+    if (hosts.contains(host)) return true;
+    // p1.music.126.net … p9.music.126.net
+    return host.size() == 16 && host[0] == 'p' && host[1] >= '1' && host[1] <= '9' && host.substr(2) == ".music.126.net";
+}
+std::string tag_cover_url(const TagCandidate &candidate, unsigned size) {
+    const auto side = std::to_string(size);
+    if (candidate.cover.empty()) return {};
+    if (candidate.provider == "netease") return candidate.cover + "?param=" + side + "y" + side;
+    if (candidate.provider == "qq") return "https://y.gtimg.cn/music/photo_new/T002R" + std::string(size <= 150 ? "150x150" : size <= 300 ? "300x300" : "800x800") + "M000" + candidate.cover + ".jpg";
+    if (candidate.provider == "kugou") { auto url = candidate.cover; if (const auto at = url.find("{size}"); at != std::string::npos) url.replace(at, 6, size <= 150 ? "150" : size <= 240 ? "240" : "480"); return url; }
+    return {};
+}
+std::vector<TagCandidate> tags_netease(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track, size_t limit) {
+    return ranked(first_answer(track, [&](const std::string &term) {
+        std::vector<TagCandidate> found;
+        // cloudsearch carries the album cover, publish time and track / disc numbers that the web search lacks.
+        const auto songs = path(parse(netease_eapi(fetch, "interface.music.163.com", "/api/cloudsearch/pc", {{"s", term}, {"type", "1"}, {"limit", "30"}, {"offset", "0"}, {"total", "true"}})), {"result", "songs"});
+        if (!songs.is_array()) return found;
+        for (const auto &song : songs) {
+            const auto artists = names(song.contains("ar") ? song["ar"] : Json{});
+            const auto &album = path(song, {"al"});
+            TagCandidate c{"netease", str(song, "name"), joined(artists), str(album, "name"), year_of_ms(number(song, "publishTime")),
+                           position(str(song, "no")), position(str(song, "cd")), https_image(str(album, "picUrl")), "https://music.163.com/song?id=" + str(song, "id"), number(song, "dt") / 1000.0};
+            if (c.title.empty()) continue;
+            c.score = matcher.score(track, {{c.title}, artists, {c.album}, c.duration});
+            found.push_back(std::move(c));
+        }
+        return found;
+    }), limit);
+}
+std::vector<TagCandidate> tags_qq(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track, size_t limit) {
+    return ranked(first_answer(track, [&](const std::string &term) {
+        std::vector<TagCandidate> found;
+        Json body = {{"req_1", {{"method", "DoSearchForQQMusicDesktop"}, {"module", "music.search.SearchCgiService"},
+                                {"param", {{"num_per_page", "20"}, {"page_num", "1"}, {"query", term}, {"search_type", 0}}}}}};
+        auto request = HttpRequest{"POST", "https://u.y.qq.com/cgi-bin/musicu.fcg", {{"User-Agent", kBrowserAgent}, {"Referer", "https://c.y.qq.com/"}, {"Content-Type", "application/json"}}, body.dump()};
+        const auto json = parse(fetch(request));
+        if (const auto code = path(json, {"req_1", "code"}); code.is_number() && code.get<int>() != 0) throw std::runtime_error("QQ 音乐暂时拒绝了请求（" + std::to_string(code.get<int>()) + "）");
+        const auto list = path(json, {"req_1", "data", "body", "song", "list"});
+        if (!list.is_array()) return found;
+        for (const auto &song : list) {
+            const auto artists = names(song.contains("singer") ? song["singer"] : Json{});
+            const auto &album = path(song, {"album"});
+            const auto name = str(song, "name").empty() ? str(song, "title") : str(song, "name");
+            auto mid = str(album, "mid");
+            if (!std::all_of(mid.begin(), mid.end(), [](unsigned char c) { return std::isalnum(c); })) mid.clear(); // goes into the cover URL
+            const auto published = str(song, "time_public");
+            TagCandidate c{"qq", name, joined(artists), str(album, "name"), published.size() >= 4 && published.substr(0, 4) != "0000" ? published.substr(0, 4) : "",
+                           position(str(song, "index_album")), position(str(song, "index_cd")), mid, "https://y.qq.com/n/ryqq/songDetail/" + str(song, "mid"), number(song, "interval")};
+            if (c.title.empty()) continue;
+            c.score = matcher.score(track, {{name, str(song, "title")}, artists, {c.album}, c.duration});
+            found.push_back(std::move(c));
+        }
+        return found;
+    }), limit);
+}
+std::vector<TagCandidate> tags_kugou(const HttpFetch &fetch, const LyricMatcher &matcher, const TrackQuery &track, size_t limit) {
+    return ranked(first_answer(track, [&](const std::string &term) {
+        std::vector<TagCandidate> found;
+        const auto info = path(parse(fetch({"GET", "http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=" + url_encode(term) + "&page=1&pagesize=20&showtype=1", {{"User-Agent", kBrowserAgent}}})), {"data", "info"});
+        if (!info.is_array()) return found;
+        for (const auto &song : info) {
+            const auto artists = split_artists(str(song, "singername"));
+            TagCandidate c{"kugou", str(song, "songname"), joined(artists), str(song, "album_name"), "", "", "",
+                           https_image(str(path(song, {"trans_param"}), "union_cover")), "https://www.kugou.com/song/#hash=" + str(song, "hash"), number(song, "duration")};
+            if (c.title.empty()) continue;
+            c.score = matcher.score(track, {{c.title}, artists, {c.album}, c.duration});
+            found.push_back(std::move(c));
+        }
+        return found;
+    }), limit);
+}
+
 // ---- Apple Music ---------------------------------------------------------------------------------
 std::string apple_pick_token(const std::string &script, long long now) {
     // BetterLyrics AppleMusic.GetAccessTokenScore: prefer unexpired WebPlayKid / AMPWebPlay tokens.

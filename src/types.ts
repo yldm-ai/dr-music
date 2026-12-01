@@ -17,7 +17,7 @@ export interface Track {
   lyricRuby?: '' | import('./lib/ruby').RubyChoice;
 }
 export interface Playlist { id: string; name: string; trackIds: string[] }
-export interface Settings { volume: number; repeat: 'off' | 'all' | 'one'; shuffle: boolean; lyricOffset: number; nowLayout?: 'default' | 'lyrics' | 'cover'; heroSheen?: boolean; startupTrack?: 'first' | 'random'; theme: 'dark' | 'light'; titleBar: 'direct2d' | 'system' | 'webview2'; lyricFont?: string; lyricWeight?: number; lyricScale?: number; chineseSearch?: boolean; lyricScript?: 'o' | 's' | 't'; lyricVariant?: 't' | 'tw' | 'twp' | 'hk'; lyricRuby?: '' | 'jyutping'; lyricRubyBelow?: boolean; lyricTranslate?: '' | 'zh' | 'en'; translateModel?: string; translateProvider?: 'bilibili' | 'niutrans'; onlineLyrics?: boolean; onlineTranslation?: boolean; onlineRomaji?: boolean; onlineJyutping?: boolean; lyricSource?: string; lyricProviders?: string[]; lyricProviderOrder?: string[]; amllMirror?: string; librarySort?: import('./lib/library').TrackSort; titleSource?: 'tag' | 'file' }
+export interface Settings { volume: number; repeat: 'off' | 'all' | 'one'; shuffle: boolean; lyricOffset: number; nowLayout?: 'default' | 'lyrics' | 'cover'; heroSheen?: boolean; startupTrack?: 'first' | 'random'; theme: 'dark' | 'light'; titleBar: 'direct2d' | 'system' | 'webview2'; lyricFont?: string; lyricWeight?: number; lyricScale?: number; chineseSearch?: boolean; lyricScript?: 'o' | 's' | 't'; lyricVariant?: 't' | 'tw' | 'twp' | 'hk'; lyricRuby?: '' | 'jyutping'; lyricRubyBelow?: boolean; lyricTranslate?: '' | 'zh' | 'en'; translateModel?: string; translateProvider?: 'bilibili' | 'niutrans'; onlineLyrics?: boolean; onlineTranslation?: boolean; onlineRomaji?: boolean; onlineJyutping?: boolean; lyricSource?: string; lyricProviders?: string[]; lyricProviderOrder?: string[]; amllMirror?: string; onlineTags?: boolean; librarySort?: import('./lib/library').TrackSort; titleSource?: 'tag' | 'file' }
 export interface FontFamily { family: string; name: string }
 export interface Library { version: number; tracks: Track[]; folders: string[]; favorites: string[]; playlists: Playlist[]; settings: Settings; notice?: string }
 /** roman / translation (+ format): the provider's own romanization (NetEase romalrc, QQ contentroma) and translation (NetEase tlyric, QQ contentts). */
@@ -29,6 +29,8 @@ export interface TagFields { title: string; artist: string; album: string; album
 export interface TrackTags { id: string; fields: TagFields; cover: boolean }
 /** The embedded cover on save: kept, removed, or replaced by the image picked in the editor. */
 export type CoverChange = 'keep' | 'remove' | { token: string };
+/** A song found online for 编辑标签 → 在线查找; key refers to it in the host (until the next lookup). */
+export interface OnlineTag { key: string; provider: 'netease' | 'qq' | 'kugou'; title: string; artist: string; album: string; year: string; trackNumber: string; discNumber: string; duration: number; score: number; cover: boolean }
 export interface TagWriteResult { tracks: Track[]; failed: { id: string; error: string }[] }
 export interface ImportResult { library: Library; imported: number; removed?: number; warnings: string[] }
 export interface Progress { done: number; total: number; name: string }
@@ -61,6 +63,10 @@ declare global {
       writeTags(items: { id: string; fields: Partial<TagFields> }[], cover: CoverChange): Promise<TagWriteResult>;
       /** New file names (no extension) in each song's own folder. */
       renameTracks(items: { id: string; name: string }[]): Promise<TagWriteResult>;
+      /** Searches NetEase / QQ / Kugou with the editor's text; ailed lists providers that did not answer. */
+      onlineTags(id: string, query: { title: string; artist: string; album: string }): Promise<{ results: OnlineTag[]; failed: string[] }>;
+      /** A found song's cover: a thumbnail preview, or (full) the cover to save, by token like a picked image. */
+      onlineCover(key: string, size: 'thumb' | 'full'): Promise<{ preview: string; token?: string }>;
       openData(): Promise<void>;
       notices(): Promise<string>;
       fonts(): Promise<FontFamily[]>;

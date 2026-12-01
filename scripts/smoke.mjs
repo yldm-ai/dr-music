@@ -45,6 +45,20 @@ await writeFile(path.join(lyricsRoot, 'lrclib.net', 'api', 'search'), JSON.strin
 await mkdir(path.join(lyricsRoot, 'lrc.red', 's'), { recursive: true });
 await writeFile(path.join(lyricsRoot, 'lrc.red', 'search.json'), JSON.stringify({ hits: [{ isrc: 'CNA000000001', title: '午后散步', artist: '在线歌手', album: '', duration: 16 }], next: null }));
 await writeFile(path.join(lyricsRoot, 'lrc.red', 's', 'CNA000000001.ttml'), '<tt xmlns="http://www.w3.org/ns/ttml" xmlns:lrc="http://lrc.red/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" lrc:timing="Word" xml:lang="zh-Hans"><head><metadata><ttm:agent type="person" xml:id="v1"/><sourceMetadata xmlns="http://lrc.red/lyric-ttml-internal"><translations><translation xml:lang="zh-Hans"><text for="L3">呼唤你的名字</text></translation></translations><transliterations><transliteration xml:lang="ja-Latn"><text for="L1"><span xmlns="http://www.w3.org/ns/ttml" begin="0.5" end="6">wu hou</span></text></transliteration></transliterations></sourceMetadata></metadata></head><body dur="0:16.000"><div begin="0.5" end="12" lrc:songPart="Verse"><p begin="0.5" end="6" lrc:key="L1" ttm:agent="v1"><span begin="0.5" end="3">lrc.red </span><span begin="3" end="6">午后</span></p><p begin="6" end="12" lrc:key="L2" ttm:agent="v1"><span begin="6" end="12">lrc.red 第二句</span></p><p begin="12" end="16" lrc:key="L3" ttm:agent="v1"><span begin="12" end="16">君の名前を呼ぶ</span></p></div></body></tt>');
+// 编辑标签 → 在线查找: a NetEase search answer and its cover, a real PNG (the host checks the image).
+const { deflateSync, crc32 } = await import('node:zlib');
+function png(rgb) {
+  const chunk = (type, data) => { const out = Buffer.alloc(12 + data.length); out.writeUInt32BE(data.length, 0); out.write(type, 4); data.copy(out, 8); out.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])), 8 + data.length); return out; };
+  const header = Buffer.alloc(13); header.writeUInt32BE(4, 0); header.writeUInt32BE(4, 4); header[8] = 8; header[9] = 2;
+  const rows = Buffer.alloc(4 * 13); for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) rows.writeUIntBE(rgb, y * 13 + 1 + x * 3, 3);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+await mkdir(path.join(lyricsRoot, 'interface.music.163.com', 'eapi', 'cloudsearch'), { recursive: true });
+await writeFile(path.join(lyricsRoot, 'interface.music.163.com', 'eapi', 'cloudsearch', 'pc'), JSON.stringify({ result: { songs: [
+  { id: 77, name: '夜色温柔', ar: [{ name: '测试歌手' }, { name: '伴唱' }], al: { name: '在线专辑', picUrl: 'http://p1.music.126.net/cover/online.jpg' }, dt: 16000, no: 5, cd: '1', publishTime: 1577836800000 },
+] } }));
+await mkdir(path.join(lyricsRoot, 'p1.music.126.net', 'cover'), { recursive: true });
+await writeFile(path.join(lyricsRoot, 'p1.music.126.net', 'cover', 'online.jpg'), png(0x3366cc));
 await writeFile(path.join(root, 'songs', '午后散步.lrc'), '[00:00.00]测试歌词第一句\n[00:04.00]测试歌词第二句\n[00:08.00]测试歌词第三句\n[00:12.00]最后一句');
 await writeFile(path.join(root, 'songs', '夜色温柔.ttml'), '<tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:01.000" end="00:03.000"><span begin="00:01.000" end="00:02.000">你好</span><span begin="00:02.000" end="00:03.000">世界</span></p></div></body></tt>');
 const server = createServer(); server.listen(0, '127.0.0.1'); await once(server, 'listening'); const port = server.address().port; await new Promise(resolve => server.close(resolve));
@@ -1353,6 +1367,53 @@ try {
   const badRename = await page.evaluate(id => window.music.renameTracks([{ id, name: 'a/b' }]), walkId);
   assert.equal(badRename.failed.length, 1); assert.equal(badRename.tracks.length, 0);
   assert.equal(await page.evaluate(() => window.music.renameTracks([{ id: 'not-a-track', name: 'x' }]).then(() => 'resolved', () => 'rejected')), 'rejected');
+  // 在线查找: results with a thumbnail; a click fills the form and takes the cover, saved like any edit.
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '夜色温柔 歌曲菜单', exact: true }).getByRole('menuitem', { name: '编辑标签…', exact: true }).click();
+  await tagDialog.and(page.locator('[aria-busy="false"]')).waitFor();
+  await tagDialog.getByRole('button', { name: '在线查找', exact: true }).click();
+  const found = tagDialog.getByRole('option').filter({ hasText: '在线专辑' });
+  await found.waitFor();
+  assert.equal(await found.innerText().then(text => text.includes('网易云') && text.includes('2020') && text.includes('#5')), true);
+  await found.locator('.tag-online-thumb img').waitFor();
+  await page.waitForTimeout(120); await page.screenshot({ path: path.join(root, 'tag-online.png') });
+  // However tall the form grows, 保存 stays inside the window and the fields scroll.
+  const fits = await page.evaluate(async () => {
+    const body = document.querySelector('.tag-editor-body'), spacer = document.createElement('div');
+    spacer.style.height = '2000px'; body.append(spacer); await new Promise(requestAnimationFrame);
+    const save = [...document.querySelectorAll('.tag-editor-footer button')].pop().getBoundingClientRect(), form = document.querySelector('form.tag-editor').getBoundingClientRect();
+    body.scrollTop = 500; const scrolled = body.scrollTop > 0;
+    spacer.remove(); body.scrollTop = 0;
+    return { save: save.bottom <= innerHeight && save.height > 0, form: form.top >= 0 && form.bottom <= innerHeight, scrolled };
+  });
+  assert.deepEqual(fits, { save: true, form: true, scrolled: true });
+  // 仅用封面: the cover changes, the fields do not.
+  await found.hover();
+  await found.getByRole('button', { name: '仅用 夜色温柔 的封面', exact: true }).click();
+  await tagDialog.locator('.tag-cover img[src^="data:image/png"]').waitFor();
+  assert.equal(await tagDialog.getByLabel('专辑', { exact: true }).inputValue(), '后来');
+  assert.equal(await tagDialog.locator('label.tag-field[data-changed]').count(), 0);
+  await found.click();
+  await page.waitForFunction(() => document.querySelector('#tag-album')?.value === '在线专辑' && document.querySelector('#tag-year')?.value === '2020' && document.querySelector('#tag-trackNumber')?.value === '5');
+  await tagDialog.locator('.tag-cover img[src^="data:image/png"]').waitFor();
+  await tagDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await tagDialog.waitFor({ state: 'detached' });
+  await page.waitForFunction(async id => { const t = (await window.music.getLibrary()).tracks.find(t => t.id === id); return t.album === '在线专辑' && t.year === 2020 && t.trackNumber === 5 && t.coverSource === 'embedded'; }, nightId);
+  // 更换封面 (right-click): a cover written alone; the song's tags stay as they were.
+  const walkBefore = (await page.evaluate(id => window.music.readTags([id]), walkId))[0];
+  const coverOnly = await page.evaluate(async ({ walkId, nightId }) => {
+    const { results } = await window.music.onlineTags(nightId, { title: '夜色温柔', artist: '', album: '' });
+    const picked = await window.music.onlineCover(results[0].key, 'full');
+    return window.music.writeTags([{ id: walkId, fields: {} }], { token: picked.token });
+  }, { walkId, nightId });
+  assert.equal(coverOnly.failed.length, 0); assert.equal(coverOnly.tracks[0].coverSource, 'embedded');
+  const walkAfter = (await page.evaluate(id => window.music.readTags([id]), walkId))[0];
+  assert.deepEqual(walkAfter.fields, walkBefore.fields); assert.equal(walkAfter.cover, true);
+  // Old keys expire with a new lookup; the switch in 设置 turns lookups off.
+  assert.equal(await page.evaluate(() => window.music.onlineCover('0:0', 'full').then(() => 'resolved', () => 'rejected')), 'rejected');
+  await page.evaluate(() => window.music.update({ settings: { onlineTags: false } }));
+  assert.equal(await page.evaluate(id => window.music.onlineTags(id, { title: '夜色温柔', artist: '', album: '' }).then(() => 'resolved', () => 'rejected'), nightId), 'rejected');
+  await page.evaluate(() => window.music.update({ settings: { onlineTags: true } }));
   // 从文件名填写 in a batch fills each song from its own file name; cancelling writes nothing.
   await page.locator('.track-row', { hasText: '夜色温柔' }).click();
   await page.keyboard.press('Control+A');

@@ -782,3 +782,41 @@ button,input,select{transition:background-color .24s cubic-bezier(.22,1,.36,1),c
 .tag-editor-footer .tag-tools-button{flex-shrink:0;height:28px;margin-left:-8px;padding:0 8px;border-radius:6px;font-size:12px}
 .tag-editor-footer .tag-tools-button:hover{background:var(--hover)}
 .tag-editor-footer .tag-tools-button[aria-expanded=true]{color:var(--accent);background:var(--hover)}
+
+/* 编辑标签 · 在线查找: a header button and a compact result list in the tool panel. */
+.small-modal.tag-editor .modal-header{gap:4px}
+.small-modal.tag-editor .modal-header h2{flex:1}
+.tag-editor .tag-online-button{height:26px;padding:0 8px;border-radius:6px;font-size:12px}
+.tag-editor .tag-online-button:hover,.tag-editor .tag-online-button[aria-pressed=true]{background:var(--hover)}
+.tag-editor .tag-online-button[aria-pressed=true]{color:var(--accent)}
+.tag-online-status{flex:1;min-width:0;display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tag-spin{animation:tag-spin 1s linear infinite}
+@keyframes tag-spin{to{transform:rotate(360deg)}}
+.small-modal.tag-editor label.tag-online-cover{display:flex;align-items:center;gap:5px;flex-shrink:0;font-size:12px;color:var(--muted);cursor:pointer}
+.small-modal.tag-editor .tag-online-cover input{width:13px;height:13px;margin:0;padding:0;accent-color:var(--accent);border:0;background:none;box-shadow:none}
+.tag-online-list{display:flex;flex-direction:column;gap:2px;max-height:212px;overflow-y:auto;margin:8px -4px 0;padding:0 2px}
+.tag-online-row{position:relative;display:flex;align-items:center;gap:10px;width:100%;min-height:44px;padding:5px 26px 5px 6px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left}
+.tag-online-row:hover{background:var(--hover)}
+.tag-online-row[aria-selected=true]{background:var(--accent-soft)}
+.tag-online-row:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.tag-online-thumb{flex-shrink:0;width:34px;height:34px;border-radius:4px;overflow:hidden;display:grid;place-items:center;background:var(--hover);color:var(--muted)}
+.tag-online-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.tag-online-text{flex:1;min-width:0;display:flex;flex-direction:column;line-height:18px}
+.tag-online-text b,.tag-online-text span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tag-online-text b{font-weight:500;font-size:13px}
+.tag-online-text span{font-size:12px;color:var(--muted)}
+.tag-online-meta{flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;line-height:18px;font-size:12px;color:var(--muted)}
+.tag-online-meta small{font-size:11px;opacity:.8}
+.tag-online-check{position:absolute;right:8px;top:50%;margin-top:-7px;color:var(--accent)}
+
+/* The editor never outgrows the window: header and footer stay, the fields (and tool panel) scroll between them. */
+.small-modal.tag-editor{display:flex;flex-direction:column;max-height:calc(100dvh - 60px)}
+.small-modal.tag-editor>.modal-header,.small-modal.tag-editor>.tag-editor-footer{flex-shrink:0}
+.tag-editor-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:2px;scrollbar-width:thin}
+.tag-editor-body>.tag-tool:last-child{margin-bottom:2px}
+.small-modal.tag-editor>.tag-editor-footer{margin-top:12px}
+.tag-online-row{cursor:default}
+.tag-online-cover-only{flex-shrink:0;width:26px;height:26px;margin-right:-4px;padding:0;border:0;border-radius:5px;display:grid;place-items:center;background:transparent;color:var(--muted);opacity:0;transition:opacity .14s ease,background-color .14s ease}
+.tag-online-row:hover .tag-online-cover-only,.tag-online-row:focus-within .tag-online-cover-only{opacity:1}
+.tag-online-cover-only:hover{background:color-mix(in srgb,var(--hover) 60%,var(--text) 10%);color:var(--text)}
+.tag-online-cover-only:focus-visible{opacity:1;outline:2px solid var(--accent);outline-offset:-2px}

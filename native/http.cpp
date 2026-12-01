@@ -127,7 +127,7 @@ HttpFetch fixture_fetch(fs::path root) {
         const auto file = root / from_text(url->host) / from_text(path.substr(1));
         std::error_code ec;
         if (!fs::is_regular_file(file, ec)) return HttpResponse{404, {}};
-        auto body = read_text(file, request.limit);
+        auto body = read_bytes(file, request.limit); // as served: covers are binary
         if (request.on_data) { request.on_data(body); return HttpResponse{200, {}}; }
         return HttpResponse{200, std::move(body)};
     };

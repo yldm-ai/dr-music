@@ -57,7 +57,10 @@ CoverPicture load_cover_picture(const fs::path &file) {
     const auto size = fs::file_size(file, error);
     if (error) throw std::runtime_error("无法读取图片文件");
     if (!size || size > max_cover) throw std::runtime_error("封面图片需小于 16 MB");
-    auto bytes = read_bytes(file, max_cover);
+    return cover_picture(read_bytes(file, max_cover));
+}
+CoverPicture cover_picture(std::string bytes) {
+    if (bytes.empty() || bytes.size() > max_cover) throw std::runtime_error("封面图片需小于 16 MB");
     std::string mime;
     if (bytes.size() > 3 && bytes.compare(0, 3, "\xff\xd8\xff") == 0) mime = "image/jpeg";
     else if (bytes.size() > 8 && bytes.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0) mime = "image/png";

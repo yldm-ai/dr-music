@@ -14,6 +14,8 @@ const std::vector<TagField> &tag_fields();
 struct CoverPicture { std::string bytes, mime; };
 /** An image file chosen as a cover; throws unless it is a JPEG / PNG that decodes. */
 CoverPicture load_cover_picture(const fs::path &file);
+/** The same check for image bytes (a cover downloaded from a provider). */
+CoverPicture cover_picture(std::string bytes);
 /** {fields: {title, artist, …}, cover: bool} of the file's tags; values joined with " / " like the library. */
 Json read_tags(const fs::path &file);
 /** What to change: `fields` maps a field name to its new text (empty = remove the tag); fields left out are

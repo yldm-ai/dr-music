@@ -537,6 +537,7 @@ Json Library::update(const Json &patch) {
         if (s.contains("shuffle") && s["shuffle"].is_boolean()) target["shuffle"] = s["shuffle"];
         if (s.contains("chineseSearch") && s["chineseSearch"].is_boolean()) target["chineseSearch"] = s["chineseSearch"];
         if (s.contains("onlineLyrics") && s["onlineLyrics"].is_boolean()) target["onlineLyrics"] = s["onlineLyrics"];
+        if (s.contains("onlineTags") && s["onlineTags"].is_boolean()) target["onlineTags"] = s["onlineTags"];
         // Whether an online lyric's own translation / romanization / 粤拼 shows by default (all on unless switched off).
         static constexpr const char *online_defaults[]{"onlineTranslation", "onlineRomaji", "onlineJyutping"};
         for (const char *name : online_defaults)

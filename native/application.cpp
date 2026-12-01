@@ -22,6 +22,11 @@ Application::Application(fs::path data, fs::path assets, unsigned debug_port, st
           [this](const std::string &text) { return chinese_.simplify(text); }),
       bilibili_(library_.directory() / L"translations", winhttp_fetch([host = translate_api_host(translate_api)](const std::string &h) { return h == host; }, http_cancel_), translate_api_root(translate_api)),
       niutrans_(library_.directory() / L"translations", winhttp_fetch([](const std::string &host) { return host == NiuTrans::kHost; }, http_cancel_)),
+      tag_fetch_(online_lyrics_fixture.empty() ? winhttp_fetch([](const std::string &host) {
+          static const std::set<std::string> search{"interface.music.163.com", "u.y.qq.com", "mobilecdn.kugou.com"};
+          return search.contains(host) || tag_image_host(host);
+      }, http_cancel_) : fixture_fetch(online_lyrics_fixture)),
+      tag_matcher_([this](const std::string &text) { return chinese_.simplify(text); }),
       debug_port_(debug_port), imports_(std::move(imports)), shell_(shell) {
     library_.load();
     apply_lyric_options();
@@ -347,6 +352,63 @@ void Application::receive(const Json &request) {
                         webview_.send({{"event", "library:metadata"}, {"data", updated}});
                     });
                     reply(id, {{"tracks", updated}, {"failed", failed}});
+                } catch (const std::exception &e) { reject(id, e.what()); }
+            });
+            return;
+        }
+        if (method == "tags:online") {
+            // Searched with the editor's current title / artist / album (the page sends text, never a URL);
+            // the songs found stay here, and the page refers to them by key.
+            const auto track = library_.track(params.at("id").get<std::string>());
+            if (!library_.settings().value("onlineTags", true)) throw std::runtime_error("在线查找标签已在设置中关闭");
+            TrackQuery query{params.value("title", ""), params.value("artist", ""), params.value("album", ""), track.value("duration", 0.0)};
+            for (const auto *text : {&query.title, &query.artist, &query.album}) if (text->size() > 512) throw std::runtime_error("查找内容过长");
+            if (query.title.empty()) throw std::runtime_error("请先填写标题");
+            enqueue_network([this, id, query] {
+                std::vector<TagCandidate> found; Json errors = Json::array();
+                const std::pair<const char *, std::vector<TagCandidate> (*)(const HttpFetch &, const LyricMatcher &, const TrackQuery &, size_t)> providers[]{
+                    {"netease", tags_netease}, {"qq", tags_qq}, {"kugou", tags_kugou}};
+                for (const auto &[name, search] : providers) {
+                    try { for (auto &c : search(tag_fetch_, tag_matcher_, query, 8)) found.push_back(std::move(c)); }
+                    catch (const std::exception &) { errors.push_back(name); }
+                }
+                std::stable_sort(found.begin(), found.end(), [](const TagCandidate &a, const TagCandidate &b) { return a.score > b.score; });
+                if (found.size() > 24) found.resize(24);
+                tag_candidates_ = found; const auto lookup = ++tag_lookup_;
+                Json results = Json::array();
+                for (size_t i = 0; i < found.size(); ++i) {
+                    const auto &c = found[i];
+                    results.push_back({{"key", std::to_string(lookup) + ":" + std::to_string(i)}, {"provider", c.provider}, {"title", c.title}, {"artist", c.artists}, {"album", c.album},
+                                       {"year", c.year}, {"trackNumber", c.track_number}, {"discNumber", c.disc_number}, {"duration", c.duration}, {"score", c.score}, {"cover", !c.cover.empty()}});
+                }
+                reply(id, {{"results", results}, {"failed", errors}});
+            });
+            return;
+        }
+        if (method == "tags:online-cover") {
+            // A found song's cover: "thumb" only previews it; "full" becomes the cover to save, like a picked image.
+            const auto key = params.at("key").get<std::string>(); const bool full = params.value("size", "thumb") == "full";
+            enqueue_network([this, id, key, full] {
+                try {
+                    const auto colon = key.find(':');
+                    if (colon == std::string::npos || key.substr(0, colon) != std::to_string(tag_lookup_)) throw std::runtime_error("查找结果已过期，请重新查找");
+                    const auto index = std::stoul(key.substr(colon + 1));
+                    if (index >= tag_candidates_.size()) throw std::runtime_error("查找结果已过期，请重新查找");
+                    const auto url = tag_cover_url(tag_candidates_[index], full ? 800 : 150);
+                    if (url.empty()) throw std::runtime_error("这首歌没有封面");
+                    HttpRequest request{"GET", url, {{"User-Agent", "Mozilla/5.0"}}};
+                    request.limit = 16 * 1024 * 1024;
+                    auto response = tag_fetch_(request);
+                    if (response.status != 200) throw std::runtime_error("封面下载失败（" + std::to_string(response.status) + "）");
+                    auto picture = cover_picture(std::move(response.body));
+                    auto preview = "data:" + picture.mime + ";base64," + base64_encode(picture.bytes);
+                    if (!full) { reply(id, {{"preview", preview}}); return; }
+                    const auto token = content_hash(std::to_string(timestamp()) + picture.bytes);
+                    // picked_cover_ belongs to the UI thread.
+                    if (!closing_) window_.post([this, id, token, preview = std::move(preview), picture = std::move(picture)]() mutable {
+                        picked_cover_ = PickedCover{token, std::move(picture)};
+                        if (!closing_) webview_.send({{"id", id}, {"result", {{"token", token}, {"preview", preview}}}});
+                    });
                 } catch (const std::exception &e) { reject(id, e.what()); }
             });
             return;

@@ -374,6 +374,43 @@ void tag_editor_test(const dr::fs::path &root) {
     const auto fake = root / L"fake.png"; write(fake, std::string("\x89PNG\r\n\x1a\nnot really", 18)); CHECK(throws([&] { dr::load_cover_picture(fake); }));
     CHECK(throws([&] { dr::load_cover_picture(root / L"missing.png"); }));
 }
+void rename_test(const dr::fs::path &root) {
+    const auto directory = root / L"重命名"; dr::fs::create_directory(directory);
+    const auto file = directory / L"旧名.wav"; write(file, wave());
+    write(directory / L"旧名.lrc", "[00:00.00]歌词");
+    write(directory / L"占用.wav", wave());
+    dr::Library library(root / L"rename-data"); library.load();
+    const auto imported = library.import_paths({directory});
+    for (const auto &candidate : imported["pending"]) library.enrich_metadata(candidate);
+    library.flush_metadata();
+    std::string id;
+    const auto snapshot = library.snapshot(); // kept alive: ranging over snapshot()["tracks"] would dangle
+    for (const auto &t : snapshot["tracks"]) if (t["path"].get<std::string>().ends_with("旧名.wav")) id = t["id"];
+    CHECK(!id.empty());
+    library.update({{"favorites", {id}}});
+    const auto renamed = library.rename_track(id, "01 - 新名");
+    CHECK(renamed["id"] == id); CHECK(dr::from_text(renamed["path"]).filename() == L"01 - 新名.wav");
+    CHECK(dr::fs::equivalent(dr::from_text(renamed["path"]), directory / L"01 - 新名.wav"));
+    CHECK(!dr::fs::exists(file)); CHECK(dr::fs::exists(directory / L"01 - 新名.wav"));
+    CHECK(dr::fs::exists(directory / L"01 - 新名.lrc")); CHECK(!dr::fs::exists(directory / L"旧名.lrc"));
+    CHECK(library.lyrics(id)["source"] == "01 - 新名.lrc");
+    // Names Windows rejects, other folders, and an existing file are refused; nothing moves.
+    for (const auto *bad : {"", "a/b", "..\\escape", "a:b", "con", "Con.txt", "name.", " lead", "tab\tname", "占用"})
+        CHECK(throws([&] { library.rename_track(id, bad); }));
+    CHECK(dr::fs::exists(directory / L"01 - 新名.wav")); CHECK(dr::fs::exists(directory / L"占用.wav"));
+    // Only the case changes: the same file, renamed.
+    CHECK(dr::from_text(library.rename_track(id, "01 - 新名 MIX")["path"]).filename() == L"01 - 新名 MIX.wav");
+    CHECK(dr::from_text(library.rename_track(id, "01 - 新名 mix")["path"]).filename() == L"01 - 新名 mix.wav");
+    bool lower_case_on_disk = false;
+    for (const auto &entry : dr::fs::directory_iterator(directory)) if (entry.path().filename() == L"01 - 新名 mix.wav") lower_case_on_disk = true;
+    CHECK(lower_case_on_disk);
+    // Persisted: the id, favorites and new path survive a restart, and a rescan keeps the same id.
+    dr::Library restarted(library.directory()); const auto state = restarted.load();
+    CHECK(state["favorites"][0] == id);
+    for (const auto &t : state["tracks"]) if (t["id"] == id) CHECK(dr::from_text(t["path"]).filename() == L"01 - 新名 mix.wav");
+    const auto rescanned = restarted.import_paths({directory}, {}, {}, true);
+    CHECK(rescanned["library"]["tracks"].size() == 2); CHECK(rescanned["library"]["favorites"][0] == id);
+}
 void migration_test(const dr::fs::path &root) {
     const auto file = root / L"legacy.wav"; write(file, wave());
     dr::Library library(root / L"legacy-data"); library.load(); const auto track = enrich(library, file);
@@ -392,7 +429,7 @@ int main() {
     const auto root = dr::fs::temp_directory_path() / ("dr-music-metadata-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(dr::timestamp()));
     dr::fs::create_directories(root); int code = 0;
     try {
-        bounded_cache_test(); image_test(); embedded_test(root); external_test(root); compressed_test(root); flac_test(root); tag_editor_test(root); migration_test(root); cache_test(root);
+        bounded_cache_test(); image_test(); embedded_test(root); external_test(root); compressed_test(root); flac_test(root); tag_editor_test(root); rename_test(root); migration_test(root); cache_test(root);
         std::cout << "PASS: TagLib 2.3.2, compressed ID3, cover selection/content detection/resize/fallback, cache recovery, versioned resources, metadata migration and tag editing\n";
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; code = 1; }
     dr::fs::remove_all(root); CoUninitialize(); return code;

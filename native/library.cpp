@@ -455,6 +455,46 @@ Json Library::reload_metadata(const std::vector<std::string> &ids) {
     cover_cache_.clear_directories();
     return pending;
 }
+Json Library::rename_track(const std::string &id, const std::string &name) {
+    // A plain file name: no folders, no characters Windows rejects, no reserved device names, no trailing dot / space.
+    if (name.empty() || name.size() > 200) throw std::runtime_error("文件名为空或过长");
+    for (const unsigned char c : name) if (c < 0x20 || std::string_view("\\/:*?\"<>|").find(static_cast<char>(c)) != std::string_view::npos) throw std::runtime_error("文件名不能包含 \\ / : * ? \" < > |");
+    if (name.back() == '.' || name.back() == ' ' || name.front() == ' ') throw std::runtime_error("文件名不能以空格或句点结尾");
+    {
+        auto device = lower(name.substr(0, name.find('.')));
+        static const std::set<std::string> reserved{"con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"};
+        if (reserved.contains(device)) throw std::runtime_error("文件名是 Windows 保留名称");
+    }
+    const auto t = track(id);
+    if (t.contains("cue")) throw std::runtime_error("CUE 分轨不能单独重命名");
+    const auto from = from_text(t["path"]);
+    auto to = from.parent_path() / from_text(name); to += from.extension();
+    if (to == from) return t;
+    std::error_code error;
+    // A name differing only in case is the same file on Windows: renaming it is allowed.
+    if (fs::exists(to, error) && path_key(to) != path_key(from)) throw std::runtime_error("已有同名文件：" + path_text(to.filename()));
+    if (!MoveFileExW(from.c_str(), to.c_str(), 0)) {
+        const auto code = GetLastError();
+        throw std::runtime_error(code == ERROR_SHARING_VIOLATION || code == ERROR_ACCESS_DENIED ? "文件正在被其他程序使用，或没有权限重命名" : "无法重命名文件");
+    }
+    // Lyric files named after the song move with it (unless one with the new name is already there).
+    std::string lyric_path = t.value("lyricPath", "");
+    auto old_stem = from; old_stem.replace_extension(); auto new_stem = to; new_stem.replace_extension();
+    for (const auto *ext : {L".ttml", L".yrc", L".lrc", L".txt"}) {
+        auto old_lyric = old_stem; old_lyric += ext; auto new_lyric = new_stem; new_lyric += ext;
+        if (!fs::is_regular_file(old_lyric, error) || (fs::exists(new_lyric, error) && path_key(new_lyric) != path_key(old_lyric))) continue;
+        if (MoveFileExW(old_lyric.c_str(), new_lyric.c_str(), 0) && !lyric_path.empty() && path_key(from_text(lyric_path)) == path_key(old_lyric)) lyric_path = path_text(new_lyric);
+    }
+    std::lock_guard lock(mutex_);
+    const auto found = track_index_.find(id);
+    if (found == track_index_.end()) throw std::runtime_error("歌曲不在音乐库中");
+    auto &current = state_["tracks"][found->second];
+    current["path"] = path_text(to);
+    if (current.contains("lyricPath")) current["lyricPath"] = lyric_path;
+    lyric_cache_.erase(id); cover_cache_.clear_directories();
+    save_locked();
+    return current;
+}
 Json Library::update(const Json &patch) {
     std::lock_guard lock(mutex_);
     if (!patch.is_object()) throw std::runtime_error("无效的设置");

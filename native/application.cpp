@@ -309,21 +309,31 @@ void Application::receive(const Json &request) {
             return;
         }
         if (method == "tags:write") {
-            // Fields the page changed (left-out fields are kept), and the cover: "keep", "remove" or a picked token.
-            auto ids = editable_tracks(params.at("ids"));
-            TagEdit edit; edit.fields = params.value("fields", Json::object());
+            // Per song, the fields the page changed (left-out fields are kept); one cover for all of them:
+            // "keep", "remove" or a picked token.
+            const auto &items = params.at("items");
+            if (!items.is_array()) throw std::runtime_error("无效的标签内容");
+            Json item_ids = Json::array(); for (const auto &item : items) item_ids.push_back(item.is_object() ? item.value("id", Json()) : Json());
+            const auto ids = editable_tracks(item_ids);
+            if (ids.size() != items.size()) throw std::runtime_error("无效的标签内容");
+            std::optional<CoverPicture> cover_edit;
             const auto cover = params.value("cover", Json("keep"));
-            if (cover == "remove") edit.cover = CoverPicture{};
+            if (cover == "remove") cover_edit = CoverPicture{};
             else if (cover.is_object()) {
                 if (!picked_cover_ || cover.value("token", "") != picked_cover_->token) throw std::runtime_error("封面图片已失效，请重新选择");
-                edit.cover = picked_cover_->picture;
+                cover_edit = picked_cover_->picture;
             } else if (cover != "keep") throw std::runtime_error("无效的封面操作");
-            validate_tag_edit(edit);
-            if (edit.fields.empty() && !edit.cover) { reply(id, {{"tracks", Json::array()}, {"failed", Json::array()}}); return; }
-            enqueue([this, id, ids = std::move(ids), edit = std::move(edit)](std::stop_token) {
+            std::vector<std::pair<std::string, TagEdit>> edits;
+            for (size_t i = 0; i < items.size(); ++i) {
+                TagEdit edit; edit.fields = items[i].value("fields", Json::object()); edit.cover = cover_edit;
+                validate_tag_edit(edit);
+                if (!edit.fields.empty() || edit.cover) edits.emplace_back(ids[i], std::move(edit));
+            }
+            if (edits.empty()) { reply(id, {{"tracks", Json::array()}, {"failed", Json::array()}}); return; }
+            enqueue([this, id, edits = std::move(edits)](std::stop_token) {
                 try {
                     std::vector<std::string> written; Json failed = Json::array();
-                    for (const auto &track : ids) {
+                    for (const auto &[track, edit] : edits) {
                         try { write_tags(library_.audio_path(track), edit); written.push_back(track); }
                         catch (const std::exception &e) { failed.push_back({{"id", track}, {"error", e.what()}}); }
                     }
@@ -338,6 +348,33 @@ void Application::receive(const Json &request) {
                     });
                     reply(id, {{"tracks", updated}, {"failed", failed}});
                 } catch (const std::exception &e) { reject(id, e.what()); }
+            });
+            return;
+        }
+        if (method == "tags:rename") {
+            // [{id, name}]: each song's new file name, without the extension, in its own folder.
+            const auto &items = params.at("items");
+            if (!items.is_array()) throw std::runtime_error("无效的重命名请求");
+            Json item_ids = Json::array(); for (const auto &item : items) item_ids.push_back(item.is_object() ? item.value("id", Json()) : Json());
+            const auto ids = editable_tracks(item_ids);
+            if (ids.size() != items.size()) throw std::runtime_error("无效的重命名请求");
+            std::vector<std::pair<std::string, std::string>> renames;
+            for (size_t i = 0; i < items.size(); ++i) {
+                const auto &name = items[i].value("name", Json());
+                if (!name.is_string()) throw std::runtime_error("无效的重命名请求");
+                renames.emplace_back(ids[i], name.get<std::string>());
+            }
+            enqueue([this, id, renames = std::move(renames)](std::stop_token) {
+                Json updated = Json::array(), failed = Json::array();
+                for (const auto &[track, name] : renames) {
+                    try { updated.push_back(library_.rename_track(track, name)); }
+                    catch (const std::exception &e) { failed.push_back({{"id", track}, {"error", e.what()}}); }
+                }
+                if (!updated.empty() && !closing_) window_.post([this, updated] {
+                    if (closing_) return;
+                    if (!media_track_.is_null()) for (const auto &track : updated) if (track["id"] == media_track_.value("id", "")) media_track_ = track;
+                });
+                reply(id, {{"tracks", updated}, {"failed", failed}});
             });
             return;
         }
@@ -463,10 +500,23 @@ void Application::receive(const Json &request) {
                     reply(id, result);
                 } else if (method == "chinese:convert") {
                     // 原 / 简 / 繁 for the lyric being shown: one lyric file (TTML, LRC, …) per call.
-                    const auto text = params.at("text").get<std::string>(), script = params.at("script").get<std::string>(), variant = params.value("variant", "t");
-                    if (text.size() > 8 * 1024 * 1024 || (script != "s" && script != "t") || (variant != "t" && variant != "tw" && variant != "twp" && variant != "hk"))
-                        throw std::runtime_error("无效的简繁转换请求");
-                    reply(id, chinese_.convert_script(text, script, variant));
+                    // Or, with "texts", a batch of short tag values (the tag editor's 简繁转换).
+                    const auto script = params.at("script").get<std::string>(), variant = params.value("variant", "t");
+                    if ((script != "s" && script != "t") || (variant != "t" && variant != "tw" && variant != "twp" && variant != "hk")) throw std::runtime_error("无效的简繁转换请求");
+                    if (params.contains("texts")) {
+                        const auto &texts = params["texts"];
+                        if (!texts.is_array() || texts.size() > 20000) throw std::runtime_error("无效的简繁转换请求");
+                        Json result = Json::array();
+                        for (const auto &text : texts) {
+                            if (!text.is_string() || text.get_ref<const std::string &>().size() > 8192) throw std::runtime_error("无效的简繁转换请求");
+                            result.push_back(chinese_.convert_script(text.get<std::string>(), script, variant));
+                        }
+                        reply(id, result);
+                    } else {
+                        const auto text = params.at("text").get<std::string>();
+                        if (text.size() > 8 * 1024 * 1024) throw std::runtime_error("无效的简繁转换请求");
+                        reply(id, chinese_.convert_script(text, script, variant));
+                    }
                 } else if (method == "chinese:query") {
                     const auto query = params.at("query").get<std::string>();
                     if (query.size() > 512) throw std::runtime_error("搜索内容过长");

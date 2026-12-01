@@ -1298,9 +1298,9 @@ try {
   assert.deepEqual((await page.evaluate(id => window.music.readTags([id]), nightId))[0].fields.trackNumber, '2/9');
   // The song in the player (its file open in the decoder) can be edited too.
   const walkId = (await page.evaluate(() => window.music.getLibrary())).tracks.find(t => t.title === '午后散步').id;
-  const walkEdit = await page.evaluate(id => window.music.writeTags([id], { album: '播放中专辑' }, 'keep'), walkId);
+  const walkEdit = await page.evaluate(id => window.music.writeTags([{ id, fields: { album: '播放中专辑' } }], 'keep'), walkId);
   assert.equal(walkEdit.failed.length, 0); assert.equal(walkEdit.tracks[0].album, '播放中专辑');
-  for (const bad of [[[walkId], { lyrics: 'x' }, 'keep'], [['not-a-track'], { album: 'x' }, 'keep'], [[walkId], {}, { token: 'stale' }], [[walkId], { year: 'soon' }, 'keep']])
+  for (const bad of [[[{ id: walkId, fields: { lyrics: 'x' } }], 'keep'], [[{ id: 'not-a-track', fields: { album: 'x' } }], 'keep'], [[{ id: walkId, fields: {} }], { token: 'stale' }], [[{ id: walkId, fields: { year: 'soon' } }], 'keep'], [[{ id: walkId, fields: {} }, { id: walkId, fields: {} }], 'keep']])
     assert.equal(await page.evaluate(args => window.music.writeTags(...args).then(() => 'resolved', error => error.message), bad) === 'resolved', false);
   // Several songs: only typed fields are written; fields that differ stay as they were.
   await page.locator('.track-row', { hasText: '夜色温柔' }).click();
@@ -1317,6 +1317,55 @@ try {
   assert.equal(batchTags.find(t => t.id === nightId).fields.title, '夜色温柔');
   assert.equal(batchTags.find(t => t.id === walkId).fields.title, '');
   assert.equal(batchTags.find(t => t.id === walkId).fields.album, '播放中专辑');
+  // 工具: 查找替换, 转为简体 and 按标签重命名 in one save; the lyric file named after the song moves with it.
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click();
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '夜色温柔 歌曲菜单', exact: true }).getByRole('menuitem', { name: '编辑标签…', exact: true }).click();
+  await tagDialog.and(page.locator('[aria-busy="false"]')).waitFor();
+  const openTool = async (name, submenu) => {
+    await tagDialog.getByRole('button', { name: '工具', exact: true }).click();
+    const menu = page.getByRole('menu', { name: '标签工具', exact: true });
+    if (submenu) { await menu.getByRole('menuitem', { name, exact: true }).hover(); await page.getByRole('menu', { name, exact: true }).getByRole('menuitem', { name: submenu, exact: true }).click(); }
+    else await menu.getByRole('menuitem', { name, exact: true }).click();
+    await menu.waitFor({ state: 'detached' });
+  };
+  await openTool('查找替换…');
+  await tagDialog.getByRole('textbox', { name: '查找', exact: true }).fill('合唱');
+  await tagDialog.getByRole('textbox', { name: '替换为', exact: true }).fill('伴唱');
+  await tagDialog.getByRole('button', { name: '替换', exact: true }).click();
+  assert.equal(await tagDialog.getByLabel('歌手', { exact: true }).inputValue(), '测试歌手 / 伴唱');
+  assert.equal(await tagDialog.locator('label.tag-field[data-changed]').count(), 1);
+  await tagDialog.getByLabel('专辑', { exact: true }).fill('後來');
+  await openTool('转为简体');
+  await page.waitForFunction(() => document.querySelector('#tag-album')?.value === '后来');
+  assert.equal(await tagDialog.getByLabel('标题', { exact: true }).inputValue(), '夜色温柔');
+  await openTool('按标签重命名文件…');
+  await tagDialog.getByRole('textbox', { name: '新文件名规则', exact: true }).fill('{音轨} - {标题}');
+  await tagDialog.locator('.tag-tool-preview', { hasText: '02 - 夜色温柔' }).waitFor();
+  await page.waitForTimeout(120); await page.screenshot({ path: path.join(root, 'tag-tools.png') });
+  await tagDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await tagDialog.waitFor({ state: 'detached' });
+  await page.waitForFunction(async id => { const t = (await window.music.getLibrary()).tracks.find(t => t.id === id); return t.path.endsWith('02 - 夜色温柔.wav') && t.artist === '测试歌手 / 伴唱' && t.album === '后来'; }, nightId);
+  assert.equal((await readFile(path.join(root, 'songs', '02 - 夜色温柔.wav'))).length > 44, true);
+  assert.equal((await readFile(path.join(root, 'songs', '02 - 夜色温柔.ttml'), 'utf8')).includes('你好'), true);
+  await assert.rejects(readFile(path.join(root, 'songs', '夜色温柔.wav')));
+  assert.equal((await page.evaluate(id => window.music.lyrics(id), nightId)).source, '02 - 夜色温柔.ttml');
+  const badRename = await page.evaluate(id => window.music.renameTracks([{ id, name: 'a/b' }]), walkId);
+  assert.equal(badRename.failed.length, 1); assert.equal(badRename.tracks.length, 0);
+  assert.equal(await page.evaluate(() => window.music.renameTracks([{ id: 'not-a-track', name: 'x' }]).then(() => 'resolved', () => 'rejected')), 'rejected');
+  // 从文件名填写 in a batch fills each song from its own file name; cancelling writes nothing.
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click();
+  await page.keyboard.press('Control+A');
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '已选 3 首歌曲菜单', exact: true }).getByRole('menuitem', { name: '编辑 3 首的标签…', exact: true }).click();
+  await tagDialog.and(page.locator('[aria-busy="false"]')).waitFor();
+  await openTool('从文件名填写…');
+  await tagDialog.getByRole('textbox', { name: '文件名规则', exact: true }).fill('{标题}');
+  await tagDialog.getByRole('button', { name: '填入', exact: true }).click();
+  assert.equal(await tagDialog.getByLabel('标题', { exact: true }).getAttribute('placeholder'), '各首不同（已修改）');
+  await tagDialog.getByRole('button', { name: '取消', exact: true }).click();
+  await tagDialog.waitFor({ state: 'detached' });
+  assert.equal((await page.evaluate(id => window.music.readTags([id]), walkId))[0].fields.title, '');
   await page.keyboard.press('Escape');
   // Deliberately hold the native removal request: cached UI state, playback,
   // lyrics and queue must clear before any persistence result can arrive.

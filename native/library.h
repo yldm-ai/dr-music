@@ -25,6 +25,9 @@ public:
     void flush_metadata();
     /** After the files' tags changed (tag editing): the tracks are read again; returns enrich_metadata candidates. */
     Json reload_metadata(const std::vector<std::string> &ids);
+    /** Renames the song's file in its folder to `name` + its extension (and lyric files of the same name with it);
+     *  the track keeps its id, favorites and playlists. Returns the updated track. */
+    Json rename_track(const std::string &id, const std::string &name);
     Json update(const Json &patch);
     Json remove(const std::string &id);
     Json remove_folder(const std::string &folder);

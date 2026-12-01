@@ -761,3 +761,24 @@ button,input,select{transition:background-color .24s cubic-bezier(.22,1,.36,1),c
 .tag-editor-file{flex:1;min-width:0;font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .tag-editor-footer .primary-button,.tag-editor-footer .secondary-button{min-height:30px;height:30px;padding:0 16px;font-size:13px;border-radius:6px}
 .tag-editor-footer .primary-button:disabled{opacity:.5;filter:none;box-shadow:none}
+
+/* 编辑标签 · 工具: a dot marks fields that will be written; tools needing input open a slim panel above the footer. */
+.tag-field[data-changed]>span::after{content:"";width:5px;height:5px;margin-right:auto;margin-left:5px;border-radius:50%;background:var(--accent);align-self:center;order:0}
+.tag-field>span em{order:1}
+.tag-tool{margin:12px 18px 0;padding:9px 10px;border-radius:8px;background:color-mix(in srgb,var(--input) 70%,transparent);border:1px solid var(--line)}
+.tag-tool-row{display:flex;align-items:center;gap:8px}
+.tag-tool-name{flex-shrink:0;font-size:12px;color:var(--text)}
+.small-modal.tag-editor .tag-tool input{flex:1;min-width:0;height:28px;background:var(--modal)}
+.tag-tool .secondary-button{flex-shrink:0;min-height:28px;height:28px;padding:0 12px;font-size:12px;border-radius:6px}
+.tag-tool-close{flex-shrink:0;width:24px;height:24px;padding:0;border:0;border-radius:5px;display:grid;place-items:center;background:transparent;color:var(--muted)}
+.tag-tool-close:hover{background:var(--hover);color:var(--text)}
+.tag-tool-hint{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:7px;font-size:11.5px;line-height:18px;color:var(--muted)}
+.tag-tool-preview{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.tag-tool-preview b{font-weight:500;color:var(--text)}
+.tag-tool-error{color:var(--accent)}
+.tag-tool-tokens{display:flex;flex-wrap:wrap;gap:4px}
+.tag-tool-tokens button{height:18px;padding:0 5px;border:0;border-radius:4px;background:var(--hover);color:var(--muted);font:400 11px/18px var(--font-ui)}
+.tag-tool-tokens button:hover{color:var(--text);background:color-mix(in srgb,var(--hover) 70%,var(--text) 10%)}
+.tag-editor-footer .tag-tools-button{flex-shrink:0;height:28px;margin-left:-8px;padding:0 8px;border-radius:6px;font-size:12px}
+.tag-editor-footer .tag-tools-button:hover{background:var(--hover)}
+.tag-editor-footer .tag-tools-button[aria-expanded=true]{color:var(--accent);background:var(--hover)}

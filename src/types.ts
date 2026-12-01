@@ -57,12 +57,16 @@ declare global {
       readTags(ids: string[]): Promise<TrackTags[]>;
       /** A native image picker; null when cancelled. */
       pickCover(): Promise<{ token: string; preview: string } | null>;
-      writeTags(ids: string[], fields: Partial<TagFields>, cover: CoverChange): Promise<TagWriteResult>;
+      /** Per song, the changed fields; the cover change applies to every song listed. */
+      writeTags(items: { id: string; fields: Partial<TagFields> }[], cover: CoverChange): Promise<TagWriteResult>;
+      /** New file names (no extension) in each song's own folder. */
+      renameTracks(items: { id: string; name: string }[]): Promise<TagWriteResult>;
       openData(): Promise<void>;
       notices(): Promise<string>;
       fonts(): Promise<FontFamily[]>;
       chineseStatus(): Promise<{ available: boolean }>;
       chineseConvert(text: string, script: 's' | 't', variant: string): Promise<string>;
+      chineseConvertTexts(texts: string[], script: 's' | 't', variant: string): Promise<string[]>;
       translateStatus(): Promise<import('./lib/translate').TranslatorStatus>;
       translateTest(): Promise<string[]>;
       openPage(page: 'niutrans' | 'index-translate'): Promise<void>;

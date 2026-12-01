@@ -10,6 +10,11 @@ const executable = path.resolve(process.env.DR_MUSIC_SMOKE_EXE || 'build/bin/Rel
 const root = path.resolve('.test-data/native-smoke');
 await rm(root, { recursive: true, force: true });
 await mkdir(path.join(root, 'songs', 'nested'), { recursive: true });
+// The flows below start from these settings (a new user's defaults differ: see Library::defaults and its native test).
+await mkdir(path.join(root, 'data'), { recursive: true });
+await writeFile(path.join(root, 'data', 'library.json'), JSON.stringify({ version: 1, tracks: [], folders: [], favorites: [], playlists: [], settings: {
+  volume: 0.7, repeat: 'off', titleBar: 'direct2d', lyricFont: '', lyricWeight: 0, chineseSearch: false, lyricScript: 'o', lyricSource: 'local', startupTrack: 'first',
+} }));
 const rate = 22050, bytes = rate * 16 * 2;
 const wav = Buffer.alloc(44 + bytes);
 wav.write('RIFF', 0); wav.writeUInt32LE(36 + bytes, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16);

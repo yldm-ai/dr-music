@@ -319,9 +319,18 @@ void library_test(const dr::fs::path &root) {
     CHECK(lyric["lyricFont"] == "Microsoft YaHei"); CHECK(lyric["lyricWeight"] == 700); CHECK(lyric["lyricScale"].get<double>() == 1.6);
     fresh.update({{"settings", {{"lyricFont", ""}, {"lyricWeight", 0}, {"lyricScale", 0.1}}}});
     lyric = fresh.snapshot()["settings"]; CHECK(lyric["lyricFont"] == ""); CHECK(lyric["lyricWeight"] == 0); CHECK(lyric["lyricScale"].get<double>() == 0.7);
-    CHECK(fresh.snapshot()["settings"]["chineseSearch"] == false);
-    fresh.update({{"settings", {{"chineseSearch", true}}}}); fresh.update({{"settings", {{"chineseSearch", "no"}}}});
-    dr::Library chinese_setting(root / L"data"); chinese_setting.load(); CHECK(chinese_setting.snapshot()["settings"]["chineseSearch"] == true);
+    CHECK(fresh.snapshot()["settings"]["chineseSearch"] == true); // on for new libraries
+    fresh.update({{"settings", {{"chineseSearch", false}}}}); fresh.update({{"settings", {{"chineseSearch", "no"}}}});
+    dr::Library chinese_setting(root / L"data"); chinese_setting.load(); CHECK(chinese_setting.snapshot()["settings"]["chineseSearch"] == false);
+    // A new user starts from the maintainer's own setup: webview2 caption, Noto Sans SC 500 lyrics, 简体, best online lyric first.
+    {
+        const auto defaults = dr::Library::defaults()["settings"];
+        CHECK(defaults["titleBar"] == "webview2" && defaults["lyricFont"] == "Noto Sans SC" && defaults["lyricWeight"] == 500 && defaults["lyricScale"] == 1);
+        CHECK(defaults["chineseSearch"] == true && defaults["lyricScript"] == "s" && defaults["lyricSource"] == "online");
+        CHECK(defaults["repeat"] == "all" && defaults["startupTrack"] == "random" && defaults["volume"] == 0.22 && defaults["nowLayout"] == "default");
+        dr::Library brand_new(root / L"brand-new-data"); const auto loaded = brand_new.load()["settings"];
+        CHECK(loaded == defaults);
+    }
     CHECK(throws([&] { fresh.update({{"playlists", {{{"id", "x"}, {"name", ""}, {"trackIds", {id}}}}}}); }));
     fresh.import_paths({audio}); CHECK(fresh.snapshot()["tracks"].size() == 1);
     auto resource = dr::serve_media(fresh, L"https://media.dr-music.local/audio/" + dr::wide(id), "bytes=44-99", "GET");

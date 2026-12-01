@@ -719,3 +719,45 @@ button,input,select{transition:background-color .24s cubic-bezier(.22,1,.36,1),c
 /* Volume thumb placed on whole device pixels (--thumb-at from VolumeControl), the percentage as the fallback. */
 .volume-popover[data-orientation=vertical] .volume-thumb{top:var(--thumb-at,calc(100% - var(--vp-pad) - (100% - 2 * var(--vp-pad)) * var(--v)))}
 .volume-popover[data-orientation=horizontal] .volume-thumb{left:var(--thumb-at,calc(var(--vp-pad) + (100% - 2 * var(--vp-pad)) * var(--v)))}
+
+/* 编辑标签: a compact form in the small-modal style — cover beside title / artist / album, the rest in a tight grid. */
+.small-modal.tag-editor{width:min(500px,calc(100vw - 48px));padding:0;overflow:hidden;border-radius:10px}
+.small-modal.tag-editor .modal-header{height:40px;padding:0 6px 0 18px;user-select:none}
+.small-modal.tag-editor .modal-header h2{display:flex;align-items:baseline;gap:8px;font-size:13px;font-weight:500}
+.tag-editor .modal-header h2 small{font-size:12px;font-weight:400;color:var(--muted)}
+.tag-editor-top{display:flex;gap:16px;padding:4px 18px 0}
+.tag-editor-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.tag-editor-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px 10px;margin:12px 18px 0;padding-top:12px;border-top:1px solid var(--line)}
+.tag-editor-grid .half{grid-column:span 3}
+.tag-editor-grid .wide{grid-column:span 3}
+.tag-editor-grid .tag-field:not(.half):not(.wide):not(.full){grid-column:span 1}
+.tag-editor-grid .full{grid-column:1 / -1}
+.small-modal.tag-editor label.tag-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--muted)}
+.tag-field>span{display:flex;align-items:baseline;justify-content:space-between;gap:6px;line-height:16px;white-space:nowrap}
+.tag-field>span em{font-style:normal;font-size:11px;color:var(--accent);overflow:hidden;text-overflow:ellipsis}
+.small-modal.tag-editor input,.small-modal.tag-editor textarea{display:block;width:100%;height:30px;margin:0;padding:0 9px;background:var(--input);border:1px solid var(--line);border-radius:6px;color:var(--text);font:400 13px/1.4 var(--font-ui);transition:border-color .16s ease,background-color .16s ease,box-shadow .16s ease}
+.small-modal.tag-editor textarea{height:auto;min-height:30px;max-height:120px;padding:6px 9px;resize:vertical}
+.small-modal.tag-editor input:hover,.small-modal.tag-editor textarea:hover{border-color:color-mix(in srgb,var(--muted) 30%,var(--line))}
+.small-modal.tag-editor input:focus,.small-modal.tag-editor textarea:focus{outline:none;border-color:color-mix(in srgb,var(--accent) 65%,var(--line));background:color-mix(in srgb,var(--input) 96%,var(--accent));box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 8%,transparent)}
+.small-modal.tag-editor input[aria-invalid=true]{border-color:color-mix(in srgb,var(--accent) 80%,var(--line))}
+.small-modal.tag-editor input::placeholder,.small-modal.tag-editor textarea::placeholder{color:var(--muted);opacity:.75;font-style:italic}
+.small-modal.tag-editor input:disabled,.small-modal.tag-editor textarea:disabled{opacity:.6}
+.tag-cover{position:relative;flex-shrink:0;width:118px;height:118px;margin-top:20px;border-radius:8px;overflow:hidden;background:var(--hover);display:grid;place-items:center;color:var(--muted);box-shadow:0 6px 20px #0000002e}
+.tag-cover img{width:100%;height:100%;object-fit:cover;display:block}
+.tag-cover-note{position:absolute;z-index:1;left:6px;bottom:6px;padding:1px 6px;border-radius:999px;background:#000a;color:#fff;font-size:11px}
+.tag-cover-actions{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;background:#0000;opacity:0;transition:opacity .16s ease,background-color .16s ease}
+.tag-cover:hover .tag-cover-actions,.tag-cover:focus-within .tag-cover-actions,.tag-cover[data-empty] .tag-cover-actions{opacity:1;background:#0000006b}
+.tag-cover[data-empty] .tag-cover-actions{background:transparent}
+.tag-cover[data-empty]:hover .tag-cover-actions{background:#00000024}
+.tag-cover[data-empty] svg[aria-hidden]{opacity:.5;transition:opacity .16s ease}
+.tag-cover[data-empty]:hover>svg[aria-hidden]{opacity:0}
+.tag-cover-actions button{width:30px;height:30px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:#ffffffe6;color:#1b1c1f;box-shadow:0 2px 8px #0000004d;transition:transform .16s ease,background-color .16s ease}
+.tag-cover[data-empty] .tag-cover-actions button{background:transparent;color:var(--muted);box-shadow:none;opacity:0}
+.tag-cover[data-empty]:hover .tag-cover-actions button,.tag-cover[data-empty] .tag-cover-actions button:focus-visible{opacity:1;color:var(--text)}
+.tag-cover-actions button:hover{transform:scale(1.06);background:#fff}
+.tag-cover-actions button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.tag-cover-actions button:disabled{opacity:.5;transform:none}
+.tag-editor-footer{display:flex;align-items:center;gap:8px;margin-top:14px;padding:10px 12px 12px 18px;border-top:1px solid var(--line)}
+.tag-editor-file{flex:1;min-width:0;font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.tag-editor-footer .primary-button,.tag-editor-footer .secondary-button{min-height:30px;height:30px;padding:0 16px;font-size:13px;border-radius:6px}
+.tag-editor-footer .primary-button:disabled{opacity:.5;filter:none;box-shadow:none}

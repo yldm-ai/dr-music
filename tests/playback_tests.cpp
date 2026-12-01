@@ -1,5 +1,6 @@
 #include "decoder.h"
 #include "playback.h"
+#include "tag_editor.h"
 #include <thread>
 #include <iostream>
 #include <cmath>
@@ -25,6 +26,20 @@ int wmain(int argc, wchar_t **argv) {
             CHECK(total > 50000 && total < 70000);
             decoder.seek(0); CHECK(decoder.read(pcm, 1024) == 1024);
             std::cout << "PASS decode/seek: " << dr::path_text(name) << '\n';
+        }
+        // Tag editing on every importable format: the tags and cover round-trip and the audio still decodes in full.
+        {
+            for (const auto *name : {L"pcm.wav", L"music.mp3", L"music.flac", L"music.aac", L"music.m4a", L"lossless.m4a", L"music.ogg", L"music.opus", L"music.webm"}) {
+                const auto file = root / (std::wstring(L"tagged-") + name); dr::fs::copy_file(root / name, file);
+                dr::TagEdit edit; edit.fields = {{"title", "标签 ✓"}, {"artist", "甲 / 乙"}, {"trackNumber", "7"}};
+                dr::write_tags(file, edit);
+                const auto tags = dr::read_tags(file);
+                CHECK(tags["fields"]["title"] == "标签 ✓"); CHECK(tags["fields"]["artist"] == "甲 / 乙"); CHECK(tags["fields"]["trackNumber"] == "7");
+                dr::AudioDecoder decoder(file); float pcm[2048]{}; size_t total = 0, got = 0;
+                while ((got = decoder.read(pcm, 1024)) != 0) { total += got; CHECK(total < 120000); }
+                CHECK(total > 85000 && total < 110000);
+                std::cout << "PASS tag edit: " << dr::path_text(name) << '\n';
+            }
         }
         // A CUE track: only [start, end) of the file, with duration, reads and seeks relative to it.
         {

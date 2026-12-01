@@ -8,6 +8,7 @@
 #include "webview.h"
 #include "playback.h"
 #include "system_media.h"
+#include "tag_editor.h"
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -39,6 +40,11 @@ private:
     void reply(const Json &id, Json result);
     void reject(const Json &id, const std::string &error);
     std::vector<fs::path> choose_files(const std::string &kind);
+    /** The ids of a tag-editing request: library songs that are not CUE tracks (their tags are the sheet's). */
+    std::vector<std::string> editable_tracks(const Json &ids) const;
+    // The image last chosen in the tag editor, referred to by token so the page never names a path (UI thread only).
+    struct PickedCover { std::string token; CoverPicture picture; };
+    std::optional<PickedCover> picked_cover_;
     Window window_;
     Library library_;
     WebView webview_;

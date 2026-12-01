@@ -1277,6 +1277,47 @@ try {
   await page.waitForFunction(async () => { const t = (await window.music.getLibrary()).tracks.find(t => t.title === '午后散步'); return t.lyricPreference === 'amll' && t.lyricRuby === 'romaji-online'; });
   await lyricText('午后在线歌词');
   await page.keyboard.press('Escape');
+  // 编辑标签: the form writes the file's tags, the library reads them back, and invalid input is held in the form.
+  await page.getByRole('button', { name: '音乐库 3', exact: true }).click();
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '夜色温柔 歌曲菜单', exact: true }).getByRole('menuitem', { name: '编辑标签…', exact: true }).click();
+  const tagDialog = page.getByRole('dialog', { name: '编辑标签', exact: true });
+  await tagDialog.and(page.locator('[aria-busy="false"]')).waitFor();
+  await tagDialog.getByLabel('标题', { exact: true }).fill('夜色温柔');
+  await tagDialog.getByLabel('歌手', { exact: true }).fill('测试歌手 / 合唱');
+  await tagDialog.getByLabel(/^年份/).fill('明年');
+  assert.equal(await tagDialog.getByRole('button', { name: '保存', exact: true }).isDisabled(), true);
+  await tagDialog.getByLabel(/^年份/).fill('2024');
+  await tagDialog.getByLabel('音轨', { exact: true }).fill('2/9');
+  await page.waitForTimeout(120); await page.screenshot({ path: path.join(root, 'tag-editor.png') });
+  await tagDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await tagDialog.waitFor({ state: 'detached' });
+  await page.waitForFunction(async () => { const t = (await window.music.getLibrary()).tracks.find(t => t.title === '夜色温柔'); return t.artist === '测试歌手 / 合唱' && t.year === 2024 && t.trackNumber === 2 && !t.metadataPending; });
+  await page.locator('.track-row', { hasText: '测试歌手 / 合唱' }).waitFor();
+  const nightId = (await page.evaluate(() => window.music.getLibrary())).tracks.find(t => t.title === '夜色温柔').id;
+  assert.deepEqual((await page.evaluate(id => window.music.readTags([id]), nightId))[0].fields.trackNumber, '2/9');
+  // The song in the player (its file open in the decoder) can be edited too.
+  const walkId = (await page.evaluate(() => window.music.getLibrary())).tracks.find(t => t.title === '午后散步').id;
+  const walkEdit = await page.evaluate(id => window.music.writeTags([id], { album: '播放中专辑' }, 'keep'), walkId);
+  assert.equal(walkEdit.failed.length, 0); assert.equal(walkEdit.tracks[0].album, '播放中专辑');
+  for (const bad of [[[walkId], { lyrics: 'x' }, 'keep'], [['not-a-track'], { album: 'x' }, 'keep'], [[walkId], {}, { token: 'stale' }], [[walkId], { year: 'soon' }, 'keep']])
+    assert.equal(await page.evaluate(args => window.music.writeTags(...args).then(() => 'resolved', error => error.message), bad) === 'resolved', false);
+  // Several songs: only typed fields are written; fields that differ stay as they were.
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click();
+  await page.keyboard.press('Control+A');
+  await page.locator('.track-row', { hasText: '夜色温柔' }).click({ button: 'right' });
+  await page.getByRole('menu', { name: '已选 3 首歌曲菜单', exact: true }).getByRole('menuitem', { name: '编辑 3 首的标签…', exact: true }).click();
+  await tagDialog.and(page.locator('[aria-busy="false"]')).waitFor();
+  assert.equal(await tagDialog.getByLabel('标题', { exact: true }).getAttribute('placeholder'), '多个值');
+  await tagDialog.getByLabel(/^流派/).fill('流行');
+  await tagDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await tagDialog.waitFor({ state: 'detached' });
+  const batchTags = await page.evaluate(async () => window.music.readTags((await window.music.getLibrary()).tracks.map(t => t.id)));
+  assert.equal(batchTags.every(t => t.fields.genre === '流行'), true);
+  assert.equal(batchTags.find(t => t.id === nightId).fields.title, '夜色温柔');
+  assert.equal(batchTags.find(t => t.id === walkId).fields.title, '');
+  assert.equal(batchTags.find(t => t.id === walkId).fields.album, '播放中专辑');
+  await page.keyboard.press('Escape');
   // Deliberately hold the native removal request: cached UI state, playback,
   // lyrics and queue must clear before any persistence result can arrive.
   await page.getByRole('button', { name: '音乐库 3', exact: true }).click();

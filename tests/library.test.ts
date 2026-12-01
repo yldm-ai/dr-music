@@ -33,6 +33,8 @@ test('metadata updates preserve user edits and cannot resurrect removed or newer
   assert.equal(withMetadata(withoutFolder(before, 'C:\\Music'), [update]).tracks.length, 2);
   before.tracks[0].metadataRevision = 2;
   assert.equal(withMetadata(before, [update]).tracks[0].title, 'a');
+  // Tags edited and read again: the host's newer revision replaces the track.
+  assert.equal(withMetadata(before, [{ ...update, title: 'Edited', metadataRevision: 3 }]).tracks[0].title, 'Edited');
 });
 
 test('music folders list directories that directly hold tracks inside added folders, ordered and disambiguated', () => {

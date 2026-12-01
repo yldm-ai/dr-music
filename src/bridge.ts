@@ -1,4 +1,4 @@
-import type { Progress, Track, PlaybackState, PlaybackCommand } from './types';
+import type { Progress, Track, PlaybackState, PlaybackCommand, TagFields, CoverChange } from './types';
 
 // Same request-id / PostWebMessage model as ../dr-dict/web/bridge.ts.
 interface WebViewHost {
@@ -73,6 +73,9 @@ window.music = Object.freeze({
   setLyricPreference: (id: string, source: string) => call('lyrics:preference', { id, source }),
   setLyricRuby: (id: string, ruby: NonNullable<Track['lyricRuby']>) => call('lyrics:ruby', { id, ruby }),
   reveal: (id: string) => call('track:reveal', { id }),
+  readTags: (ids: string[]) => call('tags:read', { ids }),
+  pickCover: () => call('tags:pick-cover'),
+  writeTags: (ids: string[], fields: Partial<TagFields>, cover: CoverChange) => call('tags:write', { ids, fields, cover }),
   openData: () => call('app:data'),
   notices: () => call('app:notices'),
   fonts: () => call('app:fonts'),

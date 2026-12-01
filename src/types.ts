@@ -24,6 +24,12 @@ export interface Library { version: number; tracks: Track[]; folders: string[]; 
 export interface LyricFile { text: string; format: string; source: string; roman?: string; romanFormat?: string; translation?: string; translationFormat?: string }
 /** A lyric from an online provider, matched natively; best match first. */
 export interface OnlineLyricResult extends LyricFile { provider: string; title: string; artists: string; album: string; score: number; reference: string }
+/** Editable tags as text; several values of a field are joined with " / ". */
+export interface TagFields { title: string; artist: string; album: string; albumArtist: string; composer: string; genre: string; year: string; trackNumber: string; discNumber: string; comment: string }
+export interface TrackTags { id: string; fields: TagFields; cover: boolean }
+/** The embedded cover on save: kept, removed, or replaced by the image picked in the editor. */
+export type CoverChange = 'keep' | 'remove' | { token: string };
+export interface TagWriteResult { tracks: Track[]; failed: { id: string; error: string }[] }
 export interface ImportResult { library: Library; imported: number; removed?: number; warnings: string[] }
 export interface Progress { done: number; total: number; name: string }
 export interface PlaybackState { id: string; position: number; duration: number; playing: boolean; ended: boolean; volume: number; error: string; request: number; serial: number; backend?: string }
@@ -48,6 +54,10 @@ declare global {
       lyricsStatus(): Promise<{ appleToken: boolean; providers: string[]; amllDefault: string }>;
       setAppleToken(token: string): Promise<{ appleToken: boolean }>;
       reveal(id: string): Promise<void>;
+      readTags(ids: string[]): Promise<TrackTags[]>;
+      /** A native image picker; null when cancelled. */
+      pickCover(): Promise<{ token: string; preview: string } | null>;
+      writeTags(ids: string[], fields: Partial<TagFields>, cover: CoverChange): Promise<TagWriteResult>;
       openData(): Promise<void>;
       notices(): Promise<string>;
       fonts(): Promise<FontFamily[]>;

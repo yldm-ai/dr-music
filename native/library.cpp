@@ -442,6 +442,19 @@ void Library::flush_metadata() {
     std::lock_guard lock(mutex_);
     if (metadata_dirty_) { save_locked(); metadata_dirty_ = false; }
 }
+Json Library::reload_metadata(const std::vector<std::string> &ids) {
+    std::lock_guard lock(mutex_); Json pending = Json::array();
+    for (const auto &id : ids) {
+        const auto found = track_index_.find(id);
+        if (found == track_index_.end()) continue;
+        auto &t = state_["tracks"][found->second];
+        t["metadataPending"] = true; t["metadataRevision"] = ++metadata_revision_; t.erase("metadataFingerprint");
+        cover_bytes_.erase(id); lyric_cache_.erase(id);
+        pending.push_back({{"id", id}, {"revision", t["metadataRevision"]}});
+    }
+    cover_cache_.clear_directories();
+    return pending;
+}
 Json Library::update(const Json &patch) {
     std::lock_guard lock(mutex_);
     if (!patch.is_object()) throw std::runtime_error("无效的设置");

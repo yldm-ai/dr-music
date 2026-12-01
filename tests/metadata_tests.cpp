@@ -1,6 +1,7 @@
 #include "cover.h"
 #include "library.h"
 #include "media.h"
+#include "tag_editor.h"
 #include <fileref.h>
 #include <tag.h>
 #include <tpropertymap.h>
@@ -292,6 +293,87 @@ void flac_test(const dr::fs::path &root) {
     CHECK(!track.contains("metadataError")); CHECK(track["title"] == "FLAC title"); CHECK(track["artist"] == "First / Second");
     CHECK(track["coverSource"] == "embedded"); CHECK(pixel(cover_bytes(library, track)) == 0x778899);
 }
+std::string file_bytes(const dr::fs::path &file) { std::ifstream input(file, std::ios::binary); return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()}; }
+template<class F> bool throws(F fn) { try { fn(); return false; } catch (const std::exception &) { return true; } }
+/** Re-reads the files after an edit, as the host does. */
+dr::Json reload(dr::Library &library, const std::string &id) {
+    const auto pending = library.reload_metadata({id}); CHECK(pending.size() == 1);
+    auto track = library.enrich_metadata(pending[0]); CHECK(!track.is_null()); library.flush_metadata(); return track;
+}
+void tag_editor_test(const dr::fs::path &root) {
+    const auto directory = root / L"标签编辑"; dr::fs::create_directory(directory);
+    auto files_in = [&] { size_t count = 0; for (const auto &entry : dr::fs::directory_iterator(directory)) { (void)entry; ++count; } return count; };
+    for (const auto *name : {L"歌曲.wav", L"歌曲.flac"}) {
+        const auto file = directory / name;
+        if (dr::fs::path(name).extension() == L".flac") {
+            std::string flac("fLaC\x80\x00\x00\x22", 8); flac.resize(42, '\0');
+            number(flac, 8, 4096, 2, true); number(flac, 10, 4096, 2, true);
+            const unsigned long long info = (44100ULL << 44) | (1ULL << 41) | (15ULL << 36) | 44100;
+            for (unsigned i = 0; i < 8; ++i) flac[18 + i] = static_cast<char>(info >> (8 * (7 - i)));
+            write(file, flac);
+        } else write(file, wave());
+        dr::Library library(root / (std::wstring(L"edit-data-") + dr::fs::path(name).extension().wstring().substr(1))); library.load();
+        const auto original = enrich(library, file); const auto id = original["id"].get<std::string>();
+        dr::TagEdit edit; edit.fields = {{"title", "新标题"}, {"artist", "歌手甲 / 歌手乙"}, {"album", "专辑"}, {"albumArtist", "专辑歌手"}, {"composer", "作曲"},
+                                         {"genre", "流行"}, {"year", "2024-05-01"}, {"trackNumber", "3/12"}, {"discNumber", "1/2"}, {"comment", "第一行\n第二行"}};
+        dr::write_tags(file, edit);
+        CHECK(files_in() == (dr::fs::path(name).extension() == L".flac" ? 2u : 1u)); // no edited copy left behind
+        auto tags = dr::read_tags(file);
+        for (const auto &[key, value] : edit.fields.items()) CHECK(tags["fields"][key] == value);
+        {   // Several artists are written as a list, not one "a / b" string.
+            TagLib::FileRef ref(file.c_str()); CHECK(ref.properties()["ARTIST"].size() == 2);
+        }
+        auto track = reload(library, id);
+        CHECK(track["title"] == "新标题"); CHECK(track["artist"] == "歌手甲 / 歌手乙"); CHECK(track["album"] == "专辑");
+        CHECK(track["trackNumber"] == 3); CHECK(track["discNumber"] == 1); CHECK(track["year"] == 2024); CHECK(!track.contains("cover"));
+        // Left-out fields are kept; an empty value removes the tag.
+        dr::TagEdit partial; partial.fields = {{"album", ""}, {"genre", "摇滚"}};
+        dr::write_tags(file, partial); tags = dr::read_tags(file);
+        CHECK(tags["fields"]["title"] == "新标题"); CHECK(tags["fields"]["album"] == ""); CHECK(tags["fields"]["genre"] == "摇滚");
+        CHECK(reload(library, id)["album"] == "未知专辑");
+        // A chosen JPEG / PNG becomes the embedded front cover, and can be removed again.
+        const auto png = dr::decode_cover(bitmap(4, 4, 0x2468ac)); CHECK(png);
+        const auto image = directory.parent_path() / L"cover.png"; write(image, png->bytes);
+        dr::TagEdit cover; cover.cover = dr::load_cover_picture(image); CHECK(cover.cover->mime == "image/png");
+        dr::write_tags(file, cover); CHECK(dr::read_tags(file)["cover"] == true);
+        track = reload(library, id);
+        CHECK(track["coverSource"] == "embedded"); CHECK(pixel(cover_bytes(library, track)) == 0x2468ac); CHECK(track["title"] == "新标题");
+        dr::TagEdit uncover; uncover.cover = dr::CoverPicture{}; dr::write_tags(file, uncover);
+        CHECK(dr::read_tags(file)["cover"] == false); CHECK(!reload(library, id).contains("cover"));
+        // Invalid input never touches the file.
+        const auto before = file_bytes(file);
+        for (const auto &fields : {dr::Json{{"lyrics", "x"}}, dr::Json{{"title", 3}}, dr::Json{{"trackNumber", "三"}}, dr::Json{{"discNumber", "1/"}},
+                                   dr::Json{{"year", "May 2024"}}, dr::Json{{"title", "a\nb"}}, dr::Json{{"title", std::string(2000, 'x')}}}) {
+            dr::TagEdit bad; bad.fields = fields; CHECK(throws([&] { dr::write_tags(file, bad); }));
+        }
+        CHECK(file_bytes(file) == before);
+        // A reader that does not share delete (another program): the edit fails cleanly, nothing left behind.
+        {
+            const HANDLE reader = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            CHECK(reader != INVALID_HANDLE_VALUE);
+            dr::TagEdit blocked; blocked.fields = {{"title", "不会写入"}};
+            const bool failed = throws([&] { dr::write_tags(file, blocked); }); CloseHandle(reader);
+            CHECK(failed); CHECK(file_bytes(file) == before);
+        }
+        // A reader that shares delete (the player's decoder): the edit goes through.
+        {
+            const HANDLE reader = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            CHECK(reader != INVALID_HANDLE_VALUE);
+            dr::TagEdit playing; playing.fields = {{"title", "播放中修改"}}; dr::write_tags(file, playing); CloseHandle(reader);
+            CHECK(dr::read_tags(file)["fields"]["title"] == "播放中修改");
+        }
+        // A read-only file is refused.
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_READONLY);
+        dr::TagEdit locked; locked.fields = {{"title", "只读"}}; CHECK(throws([&] { dr::write_tags(file, locked); }));
+        SetFileAttributesW(file.c_str(), FILE_ATTRIBUTE_NORMAL);
+        CHECK(dr::read_tags(file)["fields"]["title"] == "播放中修改");
+        CHECK(files_in() == (dr::fs::path(name).extension() == L".flac" ? 2u : 1u));
+    }
+    // Only JPEG / PNG images that decode are accepted as covers.
+    const auto bmp = root / L"cover.bmp"; write(bmp, bitmap(2, 2, 0)); CHECK(throws([&] { dr::load_cover_picture(bmp); }));
+    const auto fake = root / L"fake.png"; write(fake, std::string("\x89PNG\r\n\x1a\nnot really", 18)); CHECK(throws([&] { dr::load_cover_picture(fake); }));
+    CHECK(throws([&] { dr::load_cover_picture(root / L"missing.png"); }));
+}
 void migration_test(const dr::fs::path &root) {
     const auto file = root / L"legacy.wav"; write(file, wave());
     dr::Library library(root / L"legacy-data"); library.load(); const auto track = enrich(library, file);
@@ -310,8 +392,8 @@ int main() {
     const auto root = dr::fs::temp_directory_path() / ("dr-music-metadata-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(dr::timestamp()));
     dr::fs::create_directories(root); int code = 0;
     try {
-        bounded_cache_test(); image_test(); embedded_test(root); external_test(root); compressed_test(root); flac_test(root); migration_test(root); cache_test(root);
-        std::cout << "PASS: TagLib 2.3.2, compressed ID3, cover selection/content detection/resize/fallback, cache recovery, versioned resources and metadata migration\n";
+        bounded_cache_test(); image_test(); embedded_test(root); external_test(root); compressed_test(root); flac_test(root); tag_editor_test(root); migration_test(root); cache_test(root);
+        std::cout << "PASS: TagLib 2.3.2, compressed ID3, cover selection/content detection/resize/fallback, cache recovery, versioned resources, metadata migration and tag editing\n";
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; code = 1; }
     dr::fs::remove_all(root); CoUninitialize(); return code;
 }

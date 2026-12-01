@@ -26,7 +26,8 @@ export function withMetadata(library: Library, updates: Track[]): Library {
     ...library,
     tracks: library.tracks.map(track => {
       const updated = byId.get(track.id);
-      return updated && updated.metadataRevision === track.metadataRevision ? updated : track;
+      // A newer revision is the host reading the file again (after a tag edit); an older one is stale work.
+      return updated && (updated.metadataRevision ?? 0) >= (track.metadataRevision ?? 0) ? updated : track;
     }),
   };
 }

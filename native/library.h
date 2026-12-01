@@ -23,6 +23,8 @@ public:
     Json pending_metadata() const;
     Json enrich_metadata(const Json &candidate);
     void flush_metadata();
+    /** After the files' tags changed (tag editing): the tracks are read again; returns enrich_metadata candidates. */
+    Json reload_metadata(const std::vector<std::string> &ids);
     Json update(const Json &patch);
     Json remove(const std::string &id);
     Json remove_folder(const std::string &folder);

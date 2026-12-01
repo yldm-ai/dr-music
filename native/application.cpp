@@ -1,5 +1,6 @@
 #include "application.h"
 #include "fonts.h"
+#include "lyric_crypto.h"
 #include <wincrypt.h>
 #include <cmath>
 #include <map>
@@ -185,9 +186,11 @@ std::vector<fs::path> Application::choose_files(const std::string &kind) {
     dialog->SetOptions(flags);
     const COMDLG_FILTERSPEC audio[]{{L"音频文件", L"*.mp3;*.flac;*.wav;*.m4a;*.aac;*.ogg;*.opus;*.webm;*.mp4"}};
     const COMDLG_FILTERSPEC lyrics[]{{L"歌词文件", L"*.ttml;*.yrc;*.lrc;*.txt"}};
+    const COMDLG_FILTERSPEC images[]{{L"图片", L"*.jpg;*.jpeg;*.png"}};
     if (kind == "files") dialog->SetFileTypes(1, audio);
     if (kind == "lyrics") dialog->SetFileTypes(1, lyrics);
-    dialog->SetTitle(kind == "folder" ? L"选择音乐文件夹" : kind == "lyrics" ? L"选择歌词文件" : L"选择音乐文件");
+    if (kind == "image") { dialog->SetOptions(flags & ~FOS_ALLOWMULTISELECT); dialog->SetFileTypes(1, images); }
+    dialog->SetTitle(kind == "folder" ? L"选择音乐文件夹" : kind == "lyrics" ? L"选择歌词文件" : kind == "image" ? L"选择封面图片" : L"选择音乐文件");
     auto hr = dialog->Show(window_.handle());
     if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return {};
     if (FAILED(hr)) throw std::runtime_error("文件选择器打开失败");
@@ -195,6 +198,18 @@ std::vector<fs::path> Application::choose_files(const std::string &kind) {
     std::vector<fs::path> paths;
     for (DWORD i = 0; i < count; ++i) { ComPtr<IShellItem> item; items->GetItemAt(i, &item); LPWSTR raw = nullptr; if (item && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &raw))) paths.emplace_back(take(raw)); }
     return paths;
+}
+std::vector<std::string> Application::editable_tracks(const Json &ids) const {
+    if (!ids.is_array() || ids.empty() || ids.size() > 1000) throw std::runtime_error("无效的歌曲");
+    std::vector<std::string> result; std::set<std::string> seen;
+    for (const auto &value : ids) {
+        if (!value.is_string()) throw std::runtime_error("无效的歌曲");
+        const auto id = value.get<std::string>();
+        if (!seen.insert(id).second) continue;
+        if (library_.track(id).contains("cue")) throw std::runtime_error("CUE 分轨的标签来自 .cue 文件，不能在这里编辑");
+        result.push_back(id);
+    }
+    return result;
 }
 void Application::receive(const Json &request) {
     if (closing_ || !request.is_object() || !request.contains("id") || !request["id"].is_number_unsigned() || !request.contains("method") || !request["method"].is_string()) return;
@@ -270,6 +285,61 @@ void Application::receive(const Json &request) {
             auto track = params.at("id").get<std::string>(); (void)library_.track(track);
             auto files = choose_files("lyrics"); if (files.empty()) { reply(id, nullptr); return; }
             enqueue([this, id, track, file = files.front()](std::stop_token) { try { reply(id, library_.attach_lyrics(track, file)); } catch (const std::exception &e) { reject(id, e.what()); } }); return;
+        }
+        if (method == "tags:read") {
+            auto ids = editable_tracks(params.at("ids"));
+            enqueue([this, id, ids = std::move(ids)](std::stop_token) {
+                try {
+                    Json result = Json::array();
+                    for (const auto &track : ids) {
+                        auto tags = read_tags(library_.audio_path(track));
+                        tags["id"] = track; result.push_back(std::move(tags));
+                    }
+                    reply(id, result);
+                } catch (const std::exception &e) { reject(id, e.what()); }
+            });
+            return;
+        }
+        if (method == "tags:pick-cover") {
+            auto files = choose_files("image"); if (files.empty()) { reply(id, nullptr); return; }
+            auto picture = load_cover_picture(files.front());
+            const auto token = content_hash(std::to_string(timestamp()) + picture.bytes);
+            reply(id, {{"token", token}, {"preview", "data:" + picture.mime + ";base64," + base64_encode(picture.bytes)}});
+            picked_cover_ = PickedCover{token, std::move(picture)};
+            return;
+        }
+        if (method == "tags:write") {
+            // Fields the page changed (left-out fields are kept), and the cover: "keep", "remove" or a picked token.
+            auto ids = editable_tracks(params.at("ids"));
+            TagEdit edit; edit.fields = params.value("fields", Json::object());
+            const auto cover = params.value("cover", Json("keep"));
+            if (cover == "remove") edit.cover = CoverPicture{};
+            else if (cover.is_object()) {
+                if (!picked_cover_ || cover.value("token", "") != picked_cover_->token) throw std::runtime_error("封面图片已失效，请重新选择");
+                edit.cover = picked_cover_->picture;
+            } else if (cover != "keep") throw std::runtime_error("无效的封面操作");
+            validate_tag_edit(edit);
+            if (edit.fields.empty() && !edit.cover) { reply(id, {{"tracks", Json::array()}, {"failed", Json::array()}}); return; }
+            enqueue([this, id, ids = std::move(ids), edit = std::move(edit)](std::stop_token) {
+                try {
+                    std::vector<std::string> written; Json failed = Json::array();
+                    for (const auto &track : ids) {
+                        try { write_tags(library_.audio_path(track), edit); written.push_back(track); }
+                        catch (const std::exception &e) { failed.push_back({{"id", track}, {"error", e.what()}}); }
+                    }
+                    Json updated = Json::array();
+                    for (const auto &candidate : library_.reload_metadata(written))
+                        if (auto track = library_.enrich_metadata(candidate); !track.is_null()) updated.push_back(std::move(track));
+                    library_.flush_metadata();
+                    if (!updated.empty() && !closing_) window_.post([this, updated] {
+                        if (closing_) return;
+                        if (!media_track_.is_null()) for (const auto &track : updated) if (track["id"] == media_track_.value("id", "")) media_track_ = track;
+                        webview_.send({{"event", "library:metadata"}, {"data", updated}});
+                    });
+                    reply(id, {{"tracks", updated}, {"failed", failed}});
+                } catch (const std::exception &e) { reject(id, e.what()); }
+            });
+            return;
         }
         if (method == "track:reveal") {
             auto t = library_.track(params.at("id").get<std::string>()); auto file = from_text(t["path"]);

@@ -5,7 +5,7 @@ import { VolumeControl } from './VolumeControl';
 import { PlaybackProgress } from './ProgressSlider';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig, type Transition } from 'motion/react';
-import { Music2, Library as LibraryIcon, Heart, Disc3, Mic2, FolderPlus, Plus, Search, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, ListMusic, Maximize2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Settings2, MoreHorizontal, FolderOpen, RefreshCw, X, Check, FileMusic, ArrowUpRight, Headphones, Trash2, Pencil, ListPlus, AudioLines, Folder, FolderSearch, Copy, ListX, Globe, Languages } from 'lucide-react';
+import { Music2, Library as LibraryIcon, Heart, Disc3, Mic2, FolderPlus, Plus, Search, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, ListMusic, Maximize2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, Settings2, MoreHorizontal, FolderOpen, RefreshCw, X, Check, FileMusic, ArrowUpRight, Headphones, Trash2, Pencil, ListPlus, AudioLines, Folder, FolderSearch, Copy, ListX, Globe, Languages, Tags } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Library, Track, Settings, LyricFile, Progress, Playlist, FontFamily, OnlineLyricResult } from './types';
 import { chooseLyric, orderedProviders, providerName, LYRIC_PROVIDERS, type LyricSource } from './lib/lyricSource';
@@ -22,6 +22,7 @@ import { hasKana } from './lib/japanese';
 import { readingSources, findReadingSource, type ReadingKind } from './lib/rubySources';
 import { DEFAULT_MODEL, hasSourceTranslation, modelSize, READINESS_LABEL, sourceLanguage, translateState as translateReadiness, translatorStatus, type TranslatorStatus } from './lib/translate';
 import { TranslationSettings } from './TranslationModels';
+import { TagEditor } from './TagEditor';
 import { Select } from './Select';
 import { onCaptionButton, onWindowPointer, onWindowState } from './bridge';
 
@@ -175,6 +176,7 @@ export function App() {
   const [foldersOpen, setFoldersOpen] = useState(false);
   const [playlistDialog, setPlaylistDialog] = useState<{ id?: string; name: string; trackIds?: string[] }>();
   const [deletePlaylist, setDeletePlaylist] = useState<Playlist>();
+  const [tagEditor, setTagEditor] = useState<string[]>();
   const [audio] = useState(() => new NativePlayback());
   const stateRef = useRef({ library, queue, currentId }); stateRef.current = { library, queue, currentId };
   const searchRef = useRef<HTMLInputElement>(null);
@@ -423,9 +425,9 @@ export function App() {
     const key = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement;
       const editing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) || element.isContentEditable;
-      if (event.key === 'Escape') { setNowPlaying(false); setSettingsOpen(false); setQueueOpen(false); setMenu(undefined); setSelection([]); setPlaylistDialog(undefined); setDeletePlaylist(undefined); return; }
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') { event.preventDefault(); setNowPlaying(false); searchRef.current?.focus(); return; }
-      if (editing || playlistDialog || deletePlaylist || settingsOpen) return;
+      if (event.key === 'Escape') { if (tagEditor) { setTagEditor(undefined); return; } setNowPlaying(false); setSettingsOpen(false); setQueueOpen(false); setMenu(undefined); setSelection([]); setPlaylistDialog(undefined); setDeletePlaylist(undefined); return; }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && !tagEditor) { event.preventDefault(); setNowPlaying(false); searchRef.current?.focus(); return; }
+      if (editing || playlistDialog || deletePlaylist || settingsOpen || tagEditor) return;
       if (event.code === 'Space') { event.preventDefault(); togglePlay(); }
       // ← / → move through the current song by 5 seconds (menus, lists and sliders keep their own arrows).
       if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && currentId
@@ -442,7 +444,7 @@ export function App() {
       }
     };
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
-  }, [advance, togglePlay, seek, audio, currentId, favorite, playlistDialog, deletePlaylist, settingsOpen]);
+  }, [advance, togglePlay, seek, audio, currentId, favorite, playlistDialog, deletePlaylist, settingsOpen, tagEditor]);
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     navigator.mediaSession.metadata = current ? new MediaMetadata({ title: current.title, artist: current.artist, album: current.album }) : null;
@@ -856,6 +858,8 @@ export function App() {
         { label: '在资源管理器中显示', icon: FolderOpen, onSelect: () => void window.music.reveal(single.id).catch(e => notify(String(e))) },
       ] as MenuItem[] : []),
       { kind: 'separator' },
+      // A CUE track's tags are its sheet's, so a selection with one cannot be edited here.
+      { label: single ? '编辑标签…' : `编辑 ${tracks.length} 首的标签…`, icon: Tags, disabled: tracks.some(track => track.cue), onSelect: () => setTagEditor(tracks.map(track => track.id)) },
       ...(selectedPlaylist && !fromNowPlaying ? [{ label: '从当前歌单移除', icon: ListX, onSelect: () => removeFromPlaylist(selectedPlaylist, ids) } as MenuItem] : []),
       { label: single ? '从音乐库移除' : `从音乐库移除 ${tracks.length} 首`, icon: Trash2, danger: true, disabled: busy, onSelect: () => void removeTracks(ids) },
     ];
@@ -865,7 +869,7 @@ export function App() {
     const key = (event: KeyboardEvent) => {
       const element = event.target as HTMLElement;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName) || element.isContentEditable || element.closest('[role=menu],[role=dialog],[role=slider],[role=listbox]')) return;
-      if (nowPlaying || settingsOpen || playlistDialog || deletePlaylist || !document.querySelector('.track-table')) return;
+      if (nowPlaying || settingsOpen || playlistDialog || deletePlaylist || tagEditor || !document.querySelector('.track-table')) return;
       const ctrl = event.ctrlKey || event.metaKey;
       if (ctrl && event.key.toLowerCase() === 'a') { event.preventDefault(); setSelection(filtered.slice(0, limit).map(track => track.id)); return; }
       if (!orderedSelection.length) return;
@@ -1212,8 +1216,16 @@ export function App() {
           </section>
         </div>}
 
+      {tagEditor && (() => {
+        const tracks = tagEditor.map(id => trackById.get(id)).filter((track): track is Track => !!track);
+        const withCover = tracks.find(track => track.cover);
+        return tracks.length ? <TagEditor tracks={tracks} coverUrl={withCover && (tracks.length === 1 || withCover === tracks[0]) ? media(withCover, 'cover') : undefined} notify={notify}
+          onClose={() => setTagEditor(undefined)}
+          onSaved={updated => setLibrary(previous => previous ? projectLibrary(withMetadata(previous, updated)) : previous)}/> : null;
+      })()}
+
       <AnimatePresence>
-        {toast && <motion.div key={toast} className="toast" role="status" initial={{ opacity: 0, x: '-50%', y: 8 }} animate={{ opacity: 1, x: '-50%', y: 0 }} exit={{ opacity: 0, x: '-50%', y: 6 }} transition={layoutTransition}><span>{toast}</span><IconButton icon={X} label="关闭提示" onClick={() => setToast('')}/></motion.div>}
+        {toast &&<motion.div key={toast} className="toast" role="status" initial={{ opacity: 0, x: '-50%', y: 8 }} animate={{ opacity: 1, x: '-50%', y: 0 }} exit={{ opacity: 0, x: '-50%', y: 6 }} transition={layoutTransition}><span>{toast}</span><IconButton icon={X} label="关闭提示" onClick={() => setToast('')}/></motion.div>}
       </AnimatePresence>
     </motion.div>
   </MotionConfig>;

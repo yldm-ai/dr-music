@@ -17,7 +17,7 @@ suxiaofan 的个人音乐播放器。**C++20 / Win32 原生宿主 + WebView2 + D
 
 与 `../dr-dict/scripts/build.ps1` 一样，支持 `-Generator 'Visual Studio 18 2026'`。默认由 CMake 选择本机 Visual Studio，目标架构为 x64。脚本可从任意目录调用；失败立即停止，不启动旧产物。Node.js 与 npm 只负责前端构建和测试，音乐库与资源服务均由 C++ 实现。
 
-编译输出：`build/bin/Release/dr-music.exe`。请保留旁边的 `web/`、`licenses/`、`LICENSE` 与声明文件。打包输出：`release/DR-Music-0.3.0-Windows-x64.zip`，解压后运行 `dr-music.exe`。
+编译输出：`build/bin/Release/dr-music.exe`。请保留旁边的 `web/`、`licenses/`、`LICENSE` 与声明文件。打包输出：`release/DR-Music-0.4.0-Windows-x64.zip`，解压后运行 `dr-music.exe`。
 
 首次构建需要下载 npm 依赖及固定版本的 C++ 依赖（nlohmann/json 3.12.0、TagLib 2.3.2、zlib 1.4、miniaudio 0.11.26、精简 FFmpeg 8.1.2、WebView2 SDK 1.0.2903.40）。构建好的应用不需要联网；系统 WebView2 Runtime 的安装与维护由 Windows/Edge 管理。
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(dr_music VERSION 0.3.0 LANGUAGES C CXX RC)
+project(dr_music VERSION 0.4.0 LANGUAGES C CXX RC)
 set(CMAKE_VS_GLOBALS "VcpkgEnabled=false;VcpkgEnableManifest=false")
 if(NOT WIN32)
   message(FATAL_ERROR "DR Music native host currently requires Windows")
